@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Ez Brew, more precise** — six steps: bean photo (optional), the bag, roast + brew + taste target, grinder, recipe, ready.
+  - **The bag**: scan the label (roaster, name, origin, process, variety, roast, tasting notes, roast date; copied, not guessed, and editable) or pick a saved bean. The process is matched to the app's presets (Anaerobic Natural, Infused, …). The photo and the bag are shown side by side when they disagree on the roast.
+  - **Taste target**: Sweeter, Clean, Balanced, or Brighter / sour. It shapes the recipe and sets the brew screen's profile.
+  - **One recipe call**: OpenAI returns the grind as Comandante C40 clicks, the method, temperature, ratio, why it fits these beans, and a pouring tip. With no key or a failed call, the on-device recipe uses the roast map, the process preset and the taste target, and the screen says why.
+  - **Same grind on every grinder**: the Comandante number is converted with Grind Convert's bridge (K-Ultra, ZP6, C3, Guerrero; K-Pro on the K-Ultra scale), the brew screen's burr-travel model (X-Ultra, Encore, K6, MHW-3) or 25 µm per step (Sculptor 078). Switching grinders is instant and asks nothing.
+  - **Ready to Brew** saves the beans to the bean list and opens the brew screen with the bean, process, taste profile, exact ratio, temperature and grind, so the journal's next-brew advice can follow the same beans.
 - **Brew result and next-brew advice** — a journal entry takes the refractometer TDS and the weighed cup, and shows extraction (TDS × cup ÷ dose) with a verdict against 18–22 % extraction and 1.15–1.45 % strength. Grinder, setting, time, kettle temperature and taste can be corrected there (a grinder off the dial wheel, like Sculptor 078, is typed in). Next brew advice asks OpenAI for exactly one change (grind, ratio, temperature or pour) with why and what to expect, using up to three earlier entries of the same beans. With no key or a failed call, an on-device rule gives the change and the card says why (database v10).
 - **Ez Brew** — photo, manual or espresso, then a grinder picked from a list (including Guerrero GR 64 Pro and Timemore Sculptor 078, about 25 µm of burr travel per step). Choosing another grinder asks again and replaces the grind. The OpenAI reply must be that grinder's own steps or dial. A failed call shows the OpenAI status and message and does not keep the previous grinder's number. Then method and temperature. A light roast recommends manual. The grind is in that grinder's own steps or dial. Ready to Brew opens the brew screen with those choices still editable. An OpenAI key (sk-) sends the photo to OpenAI's vision chat API. A Cursor key (crsr_) cannot, and the screen says so. Any failed call shows the provider status and message, then the on-device roast map. No key is shipped in the app.
 - **Edit a saved recipe** — My Recipes opens the saved cup, and Edit loads it back onto the brew screen. Update revises that recipe instead of saving another copy.
@@ -68,6 +74,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Ez Brew grind stays put** — the grind no longer changes when you switch grinders and come back (Sculptor 078 went 20 → 18 steps): it is worked out once and converted. OpenAI is called with temperature 0 and a fixed seed so the same question gives the same answer.
 - **Ez Brew grinder off the wheel reaches the journal** — a Sculptor 078 or Guerrero grind from Ez Brew is kept on the brew screen (shown above the grinder list and in the brew bar) and saved to the journal, instead of the wheel's grinder and dial. Sculptor steps set the grind size (25 µm per step). Using the grind chips, grinder list, or moving the dial replaces it.
 - **OpenAI retry** — a read timeout is not retried, so a slow reply is not sent (and billed) twice.
 - **On-device grind advice** — dial grinders (K-Ultra 8.2) are told to move 0.2–0.3 on the dial; click and step grinders 2–3 clicks.

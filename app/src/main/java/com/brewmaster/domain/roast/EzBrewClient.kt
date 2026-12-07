@@ -1,12 +1,10 @@
 package com.brewmaster.domain.roast
 
 import com.brewmaster.domain.ai.OpenAiChat
-import com.brewmaster.domain.model.GrindSize
-import com.brewmaster.domain.model.Grinder
+import com.brewmaster.domain.model.CoffeeProcess
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.model.planFor
-import com.brewmaster.domain.usecase.GetGrindConversionProfilesUseCase
-import com.brewmaster.domain.usecase.GetGrindersUseCase
+import com.brewmaster.domain.usecase.GetTechniquesUseCase
 import org.json.JSONObject
 import java.util.Locale
 import kotlin.math.abs
@@ -41,55 +39,68 @@ data class RoastOutcome(
     val error: String?
 )
 
-data class EzOutcome(
-    val advice: EzBrewAdvice?,
-    /** Why the OpenAI call did not produce advice. Null when [advice] came from OpenAI. */
+data class LabelOutcome(
+    val info: BeanInfo?,
+    /** Why the label was not read. Null when [info] is set. */
     val error: String?
 )
 
-data class EzBrewAdvice(
+/**
+ * One starting recipe for these beans. The grind is a single reference value in
+ * Comandante C40 clicks; [GrindBridge] turns it into each grinder's own number.
+ */
+data class EzPlan(
     val roast: RoastClass,
     val readsLight: Boolean,
-    /** What the person reads, with the unit (e.g. "8.2 dial (82 clicks)"). */
-    val grindSetting: String,
-    /**
-     * The number for the brew screen's dial wheel, already checked against that
-     * wheel's labels. Null for espresso and for grinders that are not on the wheel.
-     */
-    val dashboardDial: String?,
+    val espresso: Boolean,
+    val taste: EzTaste,
+    val c40Clicks: Double,
     /** Empty for espresso: the brew screen only runs manual methods. */
     val methodId: String,
     val methodName: String,
     val tempMin: Int,
     val tempMax: Int,
-    val espresso: Boolean,
+    /** Manual: water per gram of coffee (16 = 1:16). Espresso: drink per gram (2 = 1:2). */
+    val ratio: Double,
+    /** Why this recipe fits these beans and the taste target. */
+    val why: String,
+    /** One practical tip for the taste target. */
+    val tip: String,
     /** True when the on-device map was used instead of the AI. */
     val fromDevice: Boolean
 )
 
+data class EzPlanOutcome(
+    val plan: EzPlan?,
+    /** Why OpenAI gave no recipe. Null when [plan] came from OpenAI. */
+    val error: String?
+)
+
 /**
- * An sk- key calls OpenAI. A crsr_ key cannot. Do not log the key.
+ * Ez Brew's OpenAI calls: the roast from a bean photo, the bag label, and one
+ * recipe. An sk- key calls OpenAI. A crsr_ key cannot. Do not log the key.
  */
 object EzBrewClient {
     const val ESPRESSO_METHOD = "Espresso"
 
-    private val METHODS = mapOf(
-        "hoffmann" to "James Hoffmann",
-        "kasuya_46" to "Kasuya 4:6",
-        "neo_kasuya_10" to "Neo Kasuya 10",
-        "matt_winton_5_pour" to "Winton 5 Pour",
-        "rao" to "Scott Rao",
-        "osmotic" to "Osmotic Flow",
-        "hario_switch_hybrid" to "Hario Switch Hybrid",
-        "ryan_wibawa" to "Ryan Wibawa",
-        "kasuya_devils" to "Devil's Recipe",
-        "single_cup" to "Single Cup",
-        "george_peng_2025" to "George Peng 2025",
-        "selene" to "Selene",
-        "bypass" to "Bypass"
+    private val METHOD_IDS = listOf(
+        "hoffmann", "kasuya_46", "neo_kasuya_10", "matt_winton_5_pour", "rao", "osmotic",
+        "hario_switch_hybrid", "ryan_wibawa", "kasuya_devils", "single_cup", "george_peng_2025",
+        "selene", "bypass"
     )
 
-    // ---------------------------------------------------------------- roast
+    private val methods by lazy {
+        GetTechniquesUseCase().invoke().filter { it.id in METHOD_IDS }.associateBy { it.id }
+    }
+
+    private val TIPS = mapOf(
+        EzTaste.SWEET to "Pour in steady circles and give the bed one gentle swirl after the last pour so it extracts evenly.",
+        EzTaste.CLEAN to "Pour low and slow in the centre, skip extra stirring, and rinse the paper well for a clean cup.",
+        EzTaste.BALANCED to "Keep each pour even and let the bed drain almost flat before the next one.",
+        EzTaste.SOUR to "Finish pouring on time and lift the dripper once the bed drains; do not chase the last drops."
+    )
+
+    // ---------------------------------------------------------------- roast photo
 
     fun readRoast(apiKey: String, jpeg: ByteArray): RoastOutcome {
         if (jpeg.isEmpty()) return RoastOutcome(null, "The photo could not be read.")
@@ -108,127 +119,193 @@ object EzBrewClient {
         return RoastOutcome(RoastRead(roast, json.optBoolean("readsLight", roast == RoastClass.FILTER)), null)
     }
 
-    // ---------------------------------------------------------------- advice
+    // ---------------------------------------------------------------- bag label
+
+    /** Copies what the bag says. Nothing is guessed; empty fields stay empty for the person to fill. */
+    fun readLabel(apiKey: String, jpeg: ByteArray, presetNames: List<String>): LabelOutcome {
+        if (jpeg.isEmpty()) return LabelOutcome(null, "The photo could not be read.")
+        val presets = presetNames.joinToString(", ")
+        val prompt = """
+            Read this coffee bag label. Copy only what is printed. Do not guess or add anything.
+            Leave a field "" when the label does not say it.
+            roaster: the roaster or brand.
+            name: the coffee or blend name.
+            origin: country, region, farm. For a blend, list each part with its share, e.g. "70% Indonesia Aceh; 30% Colombia Anaya Farm".
+            process: as printed, every part of a blend.
+            variety: as printed.
+            roastLevel: as printed (light, medium, dark, filter, omni, espresso). A "filter blend" or "filter roast" is filter.
+            tastingNotes: as printed, comma separated.
+            roastDate: yyyy-MM-dd, only when a roast date is printed. Not a best-before date.
+            processPreset: the closest of [$presets] for the largest part of the coffee, or "" when unsure.
+            Reply with a JSON object only:
+            {"roaster":"","name":"","origin":"","process":"","variety":"","roastLevel":"","tastingNotes":"","roastDate":"","processPreset":""}
+        """.trimIndent()
+        val raw = OpenAiChat.request(apiKey, prompt, jpeg, maxTokens = 400, highDetail = true)
+        val json = raw.json ?: return LabelOutcome(null, raw.error ?: "The OpenAI call failed.")
+        fun field(name: String) = json.optString(name).trim().takeUnless { it.equals("null", ignoreCase = true) }.orEmpty()
+        val preset = field("processPreset").takeIf { name -> presetNames.any { it.equals(name, ignoreCase = true) } }.orEmpty()
+        val date = field("roastDate").takeIf { Regex("""\d{4}-\d{2}-\d{2}""").matches(it) }.orEmpty()
+        val info = BeanInfo(
+            roaster = field("roaster"),
+            name = field("name"),
+            origin = field("origin"),
+            process = field("process"),
+            variety = field("variety"),
+            roastLevel = field("roastLevel"),
+            tastingNotes = field("tastingNotes"),
+            roastDate = date,
+            presetName = preset
+        )
+        if (info.isEmpty) return LabelOutcome(null, "No coffee details could be read from that photo.")
+        return LabelOutcome(info, null)
+    }
+
+    // ---------------------------------------------------------------- recipe
 
     /**
-     * Grind, method and temperature for a roast that is already settled (from the
-     * photo or chosen by the person). Text only: the photo was read once already,
-     * so the roast cannot change between steps and the image is not paid for twice.
+     * One call: grind (as Comandante clicks), method, temperature, ratio, and why,
+     * from the roast, the bag details and the taste target.
      */
-    fun advise(
+    fun plan(
         apiKey: String,
         roast: RoastClass,
         readsLight: Boolean,
-        manual: Boolean,
-        option: EzGrinderOption
-    ): EzOutcome {
-        val scale = scaleFor(option, manual)
+        espresso: Boolean,
+        taste: EzTaste,
+        bean: BeanInfo,
+        preset: CoffeeProcess?
+    ): EzPlanOutcome {
         val roastLine = buildString {
-            append("Roast class: ${roast.name.lowercase(Locale.US)}. This is settled; do not change it.")
-            if (readsLight) append(" The beans look light.")
+            append("Roast class: ${roast.name.lowercase(Locale.US)} (settled; do not change it).")
+            if (readsLight) append(" The beans look light in the photo.")
         }
-        val methodLines = if (manual) {
+        val presetLine = preset?.let {
+            "The app's preset for ${it.processName}: ${it.tempMin}–${it.tempMax} °C, ${it.grindRecommendation.label} grind, " +
+                "1:${one(it.ratioMin)} or longer, note: ${it.extractionNote}."
+        } ?: "No process preset."
+        val brewLines = if (espresso) {
             """
-            Brew choice: manual pour-over.
-            methodId must be one of: ${METHODS.keys.joinToString(", ")}.
-            If the beans look light, prefer a method suited to light roasts.
-            tempMin and tempMax are whole °C kettle temperatures between 80 and 100.
+            Brew: espresso.
+            methodId is "". ratio is drink weight per gram of coffee, between 1.5 and 3.
+            tempMin and tempMax are whole °C between 85 and 98.
+            c40Clicks is usually 7–14 for espresso.
             """.trimIndent()
         } else {
+            val list = METHOD_IDS.mapNotNull { id ->
+                methods[id]?.let { "$id (${it.name}, usually 1:${one(it.defaultRatio)}, ${it.focus})" }
+            }.joinToString("; ")
             """
-            Brew choice: espresso.
-            methodId is "".
-            tempMin and tempMax are whole °C brew temperatures between 85 and 98.
+            Brew: manual pour-over, about 15 g of coffee.
+            methodId is one of: $list.
+            ratio is grams of water per gram of coffee, between 13 and 18.
+            tempMin and tempMax are whole °C between 80 and 100, at most 2 °C apart.
+            c40Clicks is usually 18–34 for pour-over.
             """.trimIndent()
         }
         val prompt = """
-            You are a coffee brewing advisor.
+            You are a specialty-coffee brewing advisor. Give ONE starting recipe for these beans.
             $roastLine
-            $methodLines
-            Selected grinder: ${option.label}.
-            ${scale.hint}
-            grindSetting is one number only, no range and no words. grindUnit is the unit word.
-            Do not reuse a number from another grinder.
-            Reply with a JSON object only, no sample values:
-            {"grindSetting":"","grindUnit":"","methodId":"","tempMin":0,"tempMax":0}
+            Beans: ${bean.describe()}
+            $presetLine
+            $brewLines
+            Taste target: ${taste.label} — ${taste.brief}. Shape every number toward it.
+            Fermented, anaerobic, infused or co-fermented coffees extract fast and turn harsh: lean cooler and coarser.
+            Light, dense, washed coffees want hotter water. Use the roaster's tasting notes to judge what to protect.
+            Grind: answer c40Clicks, clicks from zero on a Comandante C40 MK4 (the reference grinder).
+            The app converts it to the person's grinder, so do not answer for any other grinder.
+            why: one or two sentences linking the beans and the taste target to this recipe.
+            tip: one practical pouring tip for the taste target.
+            Reply with a JSON object only:
+            {"c40Clicks":0,"methodId":"","ratio":0,"tempMin":0,"tempMax":0,"why":"","tip":""}
         """.trimIndent()
 
-        val raw = OpenAiChat.request(apiKey, prompt)
-        val json = raw.json ?: return EzOutcome(null, raw.error ?: "The OpenAI call failed.")
+        val raw = OpenAiChat.request(apiKey, prompt, maxTokens = 400)
+        val json = raw.json ?: return EzPlanOutcome(null, raw.error ?: "The OpenAI call failed.")
 
-        val number = parseNumber(json.optString("grindSetting"))
-            ?: return EzOutcome(null, "OpenAI replied without a grind setting for ${option.label}.")
-        val grind = scale.fit(number)
-            ?: return EzOutcome(
-                null,
-                "OpenAI suggested ${trimNumber(number)} for ${option.label}, which is outside ${scale.rangeText}."
-            )
-
-        val plan = planFor(roast)
-        val methodId: String
-        val methodName: String
-        if (manual) {
-            methodId = json.optString("methodId").trim().takeIf { it in METHODS } ?: plan.techniqueId
-            methodName = METHODS[methodId] ?: plan.techniqueName
-        } else {
-            methodId = ""
-            methodName = ESPRESSO_METHOD
+        val clicks = number(json, "c40Clicks")
+            ?: return EzPlanOutcome(null, "OpenAI replied without a grind.")
+        val clickRange = if (espresso) 4.0..20.0 else 12.0..40.0
+        if (clicks !in clickRange) {
+            return EzPlanOutcome(null, "OpenAI suggested ${trim(clicks)} Comandante clicks, outside ${trim(clickRange.start)}–${trim(clickRange.endInclusive)}.")
         }
-        val (tempMin, tempMax) = temps(json, roast, manual)
 
-        return EzOutcome(
-            EzBrewAdvice(
+        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset)
+        val methodId = if (espresso) "" else json.optString("methodId").trim().takeIf { it in methods } ?: fallback.methodId
+        val methodName = if (espresso) ESPRESSO_METHOD else methods[methodId]?.name ?: fallback.methodName
+        val ratioRange = if (espresso) 1.5..3.0 else 13.0..18.0
+        val ratio = number(json, "ratio")?.takeIf { it in ratioRange } ?: fallback.ratio
+        val tempRange = if (espresso) 85..98 else 80..100
+        val (tempMin, tempMax) = temps(json, tempRange) ?: (fallback.tempMin to fallback.tempMax)
+
+        return EzPlanOutcome(
+            EzPlan(
                 roast = roast,
                 readsLight = readsLight,
-                grindSetting = grind.display,
-                dashboardDial = grind.wheelLabel,
+                espresso = espresso,
+                taste = taste,
+                c40Clicks = (clicks * 2).roundToInt() / 2.0,
                 methodId = methodId,
                 methodName = methodName,
                 tempMin = tempMin,
                 tempMax = tempMax,
-                espresso = !manual,
+                ratio = (ratio * 10).roundToInt() / 10.0,
+                why = json.optString("why").trim().takeUnless { it.equals("null", true) }.orEmpty(),
+                tip = json.optString("tip").trim().takeUnless { it.equals("null", true) }.orEmpty().ifBlank { TIPS.getValue(taste) },
                 fromDevice = false
             ),
             null
         )
     }
 
-    fun fallback(roast: RoastClass, readsLight: Boolean, manual: Boolean, option: EzGrinderOption): EzBrewAdvice {
-        val plan = planFor(roast)
-        val grind = if (manual) plan.manualGrind else plan.espressoGrind
-        val dashboard = dashboardGrinder(option)
-        val wheel = if (manual && dashboard != null) wheelDialFor(dashboard, grind) else null
-        val shown = if (wheel != null && dashboard != null) {
-            displayFor(dashboard, wheel.toDouble())
-        } else {
-            fallbackDial(option.label, grind)
+    /** The recipe without OpenAI: roast map, process preset, and the taste target's nudges. */
+    fun fallbackPlan(
+        roast: RoastClass,
+        readsLight: Boolean,
+        espresso: Boolean,
+        taste: EzTaste,
+        preset: CoffeeProcess?
+    ): EzPlan {
+        val roastPlan = planFor(roast)
+        if (espresso) {
+            val clicks = GrindBridge.referenceClicks(roastPlan.espressoGrind, espresso = true) + taste.clickShift / 2.0
+            val (min, max) = espressoTemps(roast)
+            val ratio = when (taste) {
+                EzTaste.SWEET -> 1.8
+                EzTaste.CLEAN -> 2.3
+                EzTaste.BALANCED -> 2.0
+                EzTaste.SOUR -> 2.2
+            }
+            return EzPlan(
+                roast, readsLight, espresso = true, taste = taste,
+                c40Clicks = clicks.coerceIn(5.0, 18.0),
+                methodId = "", methodName = ESPRESSO_METHOD,
+                tempMin = (min + taste.tempShift).coerceIn(85, 98),
+                tempMax = (max + taste.tempShift).coerceIn(85, 98),
+                ratio = ratio,
+                why = "${roast.label} roast with the ${taste.label.lowercase(Locale.US)} target, from the app's roast map.",
+                tip = "Taste and move one step at a time: finer for more sweetness, coarser if it turns bitter.",
+                fromDevice = true
+            )
         }
-        val (tempMin, tempMax) = if (manual) plan.tempMin to plan.tempMax else espressoTemps(roast)
-        return EzBrewAdvice(
-            roast = roast,
-            readsLight = readsLight,
-            grindSetting = shown,
-            dashboardDial = wheel,
-            methodId = if (manual) plan.techniqueId else "",
-            methodName = if (manual) plan.techniqueName else ESPRESSO_METHOD,
-            tempMin = tempMin,
-            tempMax = tempMax,
-            espresso = !manual,
+        val size = preset?.grindRecommendation ?: roastPlan.manualGrind
+        val clicks = GrindBridge.referenceClicks(size, espresso = false) + taste.clickShift
+        val baseMin = preset?.tempMin ?: roastPlan.tempMin
+        val baseMax = preset?.tempMax ?: roastPlan.tempMax
+        val methodId = roastPlan.techniqueId
+        val baseRatio = preset?.ratioMin ?: methods[methodId]?.defaultRatio ?: 16.0
+        val source = preset?.let { "${it.processName} preset" } ?: "${roast.label} roast map"
+        return EzPlan(
+            roast, readsLight, espresso = false, taste = taste,
+            c40Clicks = clicks.coerceIn(12.0, 40.0),
+            methodId = methodId,
+            methodName = methods[methodId]?.name ?: roastPlan.techniqueName,
+            tempMin = (baseMin + taste.tempShift).coerceIn(80, 100),
+            tempMax = (baseMax + taste.tempShift).coerceIn(80, 100),
+            ratio = (baseRatio + taste.ratioShift).coerceIn(13.0, 18.0),
+            why = "From the app's $source, nudged for the ${taste.label.lowercase(Locale.US)} target.",
+            tip = TIPS.getValue(taste),
             fromDevice = true
         )
-    }
-
-    /**
-     * Grind category for a grinder that is not on the wheel, from its own setting.
-     * Sculptor 078 uses the same 25 µm per step as the rest of Ez Brew. Null when unknown.
-     */
-    fun grindSizeOffWheel(option: EzGrinderOption?, setting: String): GrindSize? {
-        option ?: return null
-        val compact = option.label.lowercase(Locale.US).replace(" ", "")
-        if (!(compact.contains("sculptor") && compact.contains("078"))) return null
-        val steps = parseNumber(setting) ?: return null
-        val microns = steps * 25.0
-        return GrindSize.entries.minBy { abs(it.microns - microns) }
     }
 
     /** Starting espresso temperatures per roast class. Darker roasts extract more easily. */
@@ -238,161 +315,26 @@ object EzBrewClient {
         RoastClass.FILTER -> 93 to 95
     }
 
-    private fun temps(json: JSONObject, roast: RoastClass, manual: Boolean): Pair<Int, Int> {
-        val allowed = if (manual) 80..100 else 85..98
-        val first = json.optDouble("tempMin", Double.NaN)
-        val second = json.optDouble("tempMax", Double.NaN)
-        if (first.isNaN() || second.isNaN()) return defaultTemps(roast, manual)
+    private fun temps(json: JSONObject, allowed: IntRange): Pair<Int, Int>? {
+        val first = number(json, "tempMin") ?: return null
+        val second = number(json, "tempMax") ?: return null
         val a = first.roundToInt()
         val b = second.roundToInt()
-        if (a !in allowed || b !in allowed) return defaultTemps(roast, manual)
+        if (a !in allowed || b !in allowed) return null
         return minOf(a, b) to maxOf(a, b)
     }
 
-    private fun defaultTemps(roast: RoastClass, manual: Boolean): Pair<Int, Int> =
-        if (manual) planFor(roast).tempMin to planFor(roast).tempMax else espressoTemps(roast)
-
-    // ---------------------------------------------------------------- grinder scales
-
-    private class FittedGrind(val display: String, val wheelLabel: String?)
-
-    private class Scale(
-        val hint: String,
-        val rangeText: String,
-        val fit: (Double) -> FittedGrind?
-    )
-
-    private fun dashboardGrinder(option: EzGrinderOption): Grinder? =
-        option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
-
-    /** The unit word for the number on the brew screen wheel. */
-    private fun wheelUnit(grinder: Grinder): String =
-        if (grinder.dialStep < 1.0) "dial" else grinder.unitLabel
-
-    private fun displayFor(grinder: Grinder, dial: Double): String {
-        val label = grinder.formatDial(dial)
-        return if (grinder.dialClickFactor != 1.0) {
-            "$label ${wheelUnit(grinder)} (${grinder.dialToClicks(dial)} ${grinder.unitLabel})"
-        } else {
-            "$label ${wheelUnit(grinder)}"
-        }
-    }
-
-    private fun scaleFor(option: EzGrinderOption, manual: Boolean): Scale {
-        val grinder = dashboardGrinder(option)
-        if (grinder != null) return wheelScale(grinder, manual)
-        val compact = option.label.lowercase(Locale.US).replace(" ", "")
-        return when {
-            compact.contains("sculptor") && compact.contains("078") -> freeScale(
-                hint = "Timemore Sculptor 078 moves the burrs about 25 µm per step. grindUnit is steps. " +
-                    "Choose the step from the roast and the brew choice.",
-                unit = "steps",
-                max = 80.0
-            )
-            compact.contains("guerrero") -> freeScale(
-                hint = "Guerrero GR 64 Pro uses its own dial number. grindUnit is dial.",
-                unit = "dial",
-                max = 100.0
-            )
-            else -> freeScale(
-                hint = "Use this grinder's own dial, clicks, or steps. grindUnit names that unit. Do not answer in microns.",
-                unit = "",
-                max = 200.0
-            )
-        }
-    }
-
-    /**
-     * A grinder that is on the brew screen. Manual answers must land on the
-     * pour-over wheel; espresso answers only need to be a real setting.
-     * A reply off by a factor of ten (85 clicks for an 8.5 dial, 4.2 for 42 clicks)
-     * is moved onto the wheel's scale instead of being thrown away.
-     */
-    private fun wheelScale(grinder: Grinder, manual: Boolean): Scale {
-        val unit = wheelUnit(grinder)
-        val step = grinder.dialStep.coerceAtLeast(0.05)
-        val filterMin = grinder.filterDialMin ?: grinder.filterDialLabels().firstOrNull()?.toDoubleOrNull() ?: 0.0
-        val filterMax = grinder.filterDialMax ?: grinder.filterDialLabels().lastOrNull()?.toDoubleOrNull()
-            ?: grinder.clicksToDial(grinder.maxUnits)
-        // Espresso is finer than the pour-over wheel, but some grinders overlap (K6), so only cap at its top.
-        val min = if (manual) filterMin else step
-        val max = filterMax
-        val stepText = trimNumber(step)
-        val clickNote = if (grinder.dialClickFactor != 1.0) {
-            " One dial number is ${trimNumber(grinder.dialClickFactor)} ${grinder.unitLabel}; answer the dial number, not ${grinder.unitLabel}."
-        } else {
-            " Count ${grinder.unitLabel} from zero (burrs closed)."
-        }
-        val hint = if (manual) {
-            "${grinder.name}: answer in $unit.$clickNote Pour-over settings on this grinder run " +
-                "${trimNumber(min)} to ${trimNumber(max)} in steps of $stepText. Pick a value in that range."
-        } else {
-            "${grinder.name}: answer an espresso setting in $unit.$clickNote It must be finer than the " +
-                "pour-over range (${trimNumber(filterMin)} to ${trimNumber(filterMax)}), in steps of $stepText."
-        }
-        val rangeText = "${trimNumber(min)}–${trimNumber(max)} $unit"
-        return Scale(hint, rangeText, fit@{ value ->
-            val hit = listOf(value, value * 10, value / 10)
-                .firstOrNull { it > 0.0 && it >= min - 1e-6 && it <= max + 1e-6 }
-                ?: return@fit null
-            val rounded = (hit / step).roundToInt() * step
-            val label = grinder.formatDial(rounded)
-            val wheel = if (manual) label.takeIf { it in grinder.filterDialLabels() } else null
-            if (manual && wheel == null) return@fit null
-            FittedGrind(displayFor(grinder, rounded), wheel)
-        })
-    }
-
-    private fun freeScale(hint: String, unit: String, max: Double): Scale {
-        val rangeText = "0–${trimNumber(max)} ${unit.ifBlank { "units" }}"
-        return Scale(hint, rangeText, fit@{ value ->
-            if (value <= 0.0 || value > max) null
-            else FittedGrind(listOf(trimNumber(value), unit).filter { it.isNotBlank() }.joinToString(" "), null)
-        })
-    }
-
-    /** Same dial the brew screen picks for [size]: the middle of its band, on the wheel. */
-    private fun wheelDialFor(grinder: Grinder, size: GrindSize): String? {
-        val band = grinder.dialBands.firstOrNull { it.size == size }
-        val dial = if (band != null) (band.from + band.to) / 2 else grinder.clicksToDial(grinder.unitsForMicrons(size.microns))
-        val step = grinder.dialStep.coerceAtLeast(0.05)
-        val label = grinder.formatDial((dial / step).roundToInt() * step)
-        return label.takeIf { it in grinder.filterDialLabels() }
-    }
-
-    private fun fallbackDial(grinder: String, grind: GrindSize): String {
-        val compact = grinder.lowercase(Locale.US).replace(" ", "")
-        if (compact.contains("sculptor") && compact.contains("078")) {
-            val steps = (grind.microns / 25.0).roundToInt().coerceAtLeast(1)
-            return "$steps steps"
-        }
-        val profiles = GetGrindConversionProfilesUseCase().invoke()
-        val profile = profiles.maxByOrNull { score(it.brand, it.name, compact) }
-        if (profile != null && score(profile.brand, profile.name, compact) > 0) {
-            val dial = profile.formatDial(profile.micronToDial(grind.microns.toDouble()))
-            return "$dial ${profile.unitLabel}"
-        }
-        return "${grind.label} ${grind.microns}μm"
-    }
-
-    private fun score(brand: String, name: String, compact: String): Int {
-        var score = 0
-        val brandKey = brand.lowercase(Locale.US).replace(" ", "")
-        if (brandKey.length > 2 && brandKey in compact) score += 2
-        name.lowercase(Locale.US).split(' ', '/', '-').forEach { part ->
-            val key = part.replace(" ", "")
-            if (key.length >= 3 && key in compact) score += 3
-        }
-        return score
-    }
-
-    /** First number in the text. "8,2", "about 24", "8.0-8.5" → 8.2, 24, 8.0. */
-    private fun parseNumber(text: String): Double? {
-        val match = Regex("""\d+(?:[.,]\d+)?""").find(text) ?: return null
+    /** A number field, whether it came back as 24, 24.5, "24", "24,5" or "about 24". */
+    private fun number(json: JSONObject, name: String): Double? {
+        val direct = json.optDouble(name, Double.NaN)
+        if (!direct.isNaN()) return direct
+        val match = Regex("""\d+(?:[.,]\d+)?""").find(json.optString(name)) ?: return null
         return match.value.replace(',', '.').toDoubleOrNull()
     }
 
-    private fun trimNumber(value: Double): String =
+    private fun one(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+    private fun trim(value: Double): String =
         if (abs(value - value.roundToInt()) < 1e-6) value.roundToInt().toString()
         else String.format(Locale.US, "%.1f", value)
 

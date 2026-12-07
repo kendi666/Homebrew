@@ -1,8 +1,10 @@
 package com.brewmaster.presentation.screen.brew
 
 import com.brewmaster.domain.model.BrewCalculation
+import com.brewmaster.domain.model.CoffeeBean
 import com.brewmaster.domain.model.GrindSize
 import com.brewmaster.domain.model.PersonalRecipe
+import com.brewmaster.domain.model.TargetProfile
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,7 +18,13 @@ data class BeanBrewStart(
     val grinderId: String? = null,
     /** A grinder that is not on the dial wheel (Sculptor 078, Guerrero), with its setting as text. */
     val otherGrinder: String? = null,
-    val otherSetting: String? = null
+    val otherSetting: String? = null,
+    /** Water per gram of coffee the recipe was worked out for. Null keeps the method's own ratio. */
+    val ratio: Double? = null,
+    /** The taste target, shown on the brew screen. The recipe numbers already include it. */
+    val targetProfile: TargetProfile? = null,
+    /** The beans, so the brew screen and the journal carry their name and process. */
+    val bean: CoffeeBean? = null
 )
 
 object BrewSession {

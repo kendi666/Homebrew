@@ -147,12 +147,20 @@ class DashboardViewModel @Inject constructor(
         } else {
             plan.grindSize
         }
+        // The calculation adds the profile's ratio offset, so take it off here:
+        // the brew runs at exactly the ratio Ez Brew worked out.
+        val profile = plan.targetProfile ?: state.targetProfile
+        val ratio = plan.ratio?.let { (it - profile.ratioOffset).coerceAtLeast(10.0) } ?: technique.defaultRatio
+        val process = plan.bean?.let { bean -> state.processes.find { it.id == bean.processId } }
         suggestionTemps = null
         _uiState.update {
             it.copy(
                 selectedTechnique = technique,
                 selectedGrinder = grinder,
-                ratio = formatDecimal(technique.defaultRatio),
+                ratio = formatDecimal(ratio),
+                targetProfile = profile,
+                selectedBean = plan.bean,
+                selectedProcess = process,
                 grindSize = grindSize,
                 grinderClicks = dial,
                 otherGrinder = plan.otherGrinder,
@@ -165,6 +173,7 @@ class DashboardViewModel @Inject constructor(
                 editingNotes = ""
             )
         }
+        syncDefaultIceIfNeeded()
         recalculate()
     }
 

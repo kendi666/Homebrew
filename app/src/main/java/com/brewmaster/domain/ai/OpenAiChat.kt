@@ -20,9 +20,18 @@ object OpenAiChat {
 
     data class Result(val json: JSONObject?, val error: String?)
 
-    /** [jpeg] adds a photo to the request. [maxTokens] caps the reply. */
-    fun request(apiKey: String, prompt: String, jpeg: ByteArray? = null, maxTokens: Int = 300): Result {
-        val raw = chat(apiKey, prompt, jpeg, maxTokens)
+    /**
+     * [jpeg] adds a photo. [highDetail] sends it at full detail (small printed text);
+     * low detail is enough for colour and costs far fewer tokens. [maxTokens] caps the reply.
+     */
+    fun request(
+        apiKey: String,
+        prompt: String,
+        jpeg: ByteArray? = null,
+        maxTokens: Int = 300,
+        highDetail: Boolean = false
+    ): Result {
+        val raw = chat(apiKey, prompt, jpeg, maxTokens, highDetail)
         return Result(raw.json, raw.error)
     }
 
@@ -31,7 +40,7 @@ object OpenAiChat {
     private class Reply(val status: Int, val body: String, val retryAfterSeconds: Long?)
 
     /** One chat completion. [jpeg] adds the photo. Only an sk- key is sent. The key is not logged. */
-    private fun chat(apiKey: String, prompt: String, jpeg: ByteArray?, maxTokens: Int): Raw {
+    private fun chat(apiKey: String, prompt: String, jpeg: ByteArray?, maxTokens: Int, highDetail: Boolean): Raw {
         if (apiKey.isBlank()) return Raw(null, "API key is empty.")
         if (apiKey.startsWith("crsr_")) return Raw(null, NO_VISION)
         if (!apiKey.startsWith("sk-")) {
@@ -47,13 +56,15 @@ object OpenAiChat {
                     JSONObject().put("type", "image_url").put(
                         "image_url",
                         // Low detail is enough to judge bean colour and costs far fewer tokens.
-                        JSONObject().put("url", "data:image/jpeg;base64,$image").put("detail", "low")
+                        JSONObject().put("url", "data:image/jpeg;base64,$image").put("detail", if (highDetail) "high" else "low")
                     )
                 )
         }
         val body = JSONObject()
             .put("model", MODEL)
-            .put("temperature", 0.2)
+            // 0 and a fixed seed: the same question should give the same grind, not a new guess each time.
+            .put("temperature", 0)
+            .put("seed", 7)
             .put("max_tokens", maxTokens)
             .put("response_format", JSONObject().put("type", "json_object"))
             .put(

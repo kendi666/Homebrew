@@ -7,6 +7,8 @@ import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -28,8 +30,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
@@ -40,8 +44,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.brewmaster.domain.model.RoastClass
+import com.brewmaster.domain.roast.BeanInfo
 import com.brewmaster.domain.roast.EZ_GRINDERS
+import com.brewmaster.domain.roast.EzTaste
+import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
+import java.util.Locale
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -51,9 +60,13 @@ fun EzBrewScreen(
     viewModel: EzBrewViewModel = hiltViewModel()
 ) {
     val vm = viewModel
-    val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+    val beanPicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri != null) vm.onPhotoPicked(uri)
     }
+    val labelPicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
+        if (uri != null) vm.onLabelPicked(uri)
+    }
+    val imageOnly = PickVisualMediaRequest(PickVisualMedia.ImageOnly)
 
     // The system back gesture walks the wizard back too, instead of leaving it.
     BackHandler(enabled = vm.step > 1) { vm.back(onNavigateBack) }
@@ -62,7 +75,7 @@ fun EzBrewScreen(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Ez Brew  ${vm.step}/5", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("Ez Brew  ${vm.step}/${EzBrewViewModel.STEPS}", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
                     IconButton(onClick = { vm.back(onNavigateBack) }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -81,23 +94,23 @@ fun EzBrewScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (vm.step) {
-                1 -> PhotoStep(vm) { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
-                2 -> BrewChoiceStep(vm)
-                3 -> GrindStep(vm)
-                4 -> MethodStep(vm)
+                1 -> PhotoStep(vm) { beanPicker.launch(imageOnly) }
+                2 -> BeanStep(vm) { labelPicker.launch(imageOnly) }
+                3 -> BrewChoiceStep(vm)
+                4 -> GrindStep(vm)
+                5 -> RecipeStep(vm)
                 else -> ReadyStep(vm, onNavigateBack, onReady)
             }
         }
     }
 }
 
+// ---------------------------------------------------------------- 1. photo
+
 @Composable
 private fun PhotoStep(vm: EzBrewViewModel, onPick: () -> Unit) {
-    Text("Photo of the beans", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    Text(
-        "Color and surface only. Printed roast names are ignored.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    Title("Photo of the beans")
+    Hint("Color and surface only, for the roast. Printed roast names are ignored here; the bag comes next.")
     OutlinedButton(onClick = onPick) {
         Text(if (vm.photo == null) "Choose photo" else "Choose another photo")
     }
@@ -112,60 +125,150 @@ private fun PhotoStep(vm: EzBrewViewModel, onPick: () -> Unit) {
         }
     }
     NextButton(enabled = vm.photo != null && !vm.busy, label = "Next") { vm.nextFromPhoto() }
+    TextButton(onClick = { vm.skipPhoto() }, enabled = !vm.busy) { Text("Skip the photo") }
 }
 
+// ---------------------------------------------------------------- 2. bag info
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun BrewChoiceStep(vm: EzBrewViewModel) {
-    Text("How do you want to brew?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    when {
-        vm.readingRoast -> {
-            Text("Reading the roast from the photo…", color = MaterialTheme.colorScheme.onSurfaceVariant)
-            CircularProgressIndicator()
-        }
-        vm.roastFromPhoto && vm.readsLight ->
-            Text("This roast reads light. Manual is recommended.", color = MaterialTheme.colorScheme.primary)
-        vm.roastFromPhoto ->
-            Text("The photo reads as ${vm.roast.label}. Change it below if it looks wrong.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-        vm.roastFailure.isNotBlank() ->
-            Text(
-                "Using the on-device suggestion. ${vm.roastFailure} Choose a roast class.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        else ->
-            Text("Choose a roast class.", color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-    if (!vm.readingRoast) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            RoastClass.entries.forEach { option ->
+private fun BeanStep(vm: EzBrewViewModel, onScan: () -> Unit) {
+    Title("About the beans")
+    Hint("What the roaster says makes the recipe more precise: process, roast, tasting notes, roast date. Optional.")
+    OutlinedButton(onClick = onScan, enabled = !vm.readingLabel) { Text("Scan the bag label") }
+    if (vm.savedBeans.isNotEmpty()) {
+        Text("Or a saved bean", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            vm.savedBeans.forEach { saved ->
                 FilterChip(
-                    selected = vm.roast == option,
-                    onClick = { vm.chooseRoast(option) },
-                    label = { Text(option.label) }
+                    selected = vm.bean.savedId == saved.id,
+                    onClick = { vm.chooseSavedBean(saved) },
+                    label = { Text(saved.name) }
                 )
             }
         }
     }
+    if (vm.readingLabel) {
+        Text("Reading the label…")
+        CircularProgressIndicator()
+    }
+    if (vm.labelFailure.isNotBlank()) {
+        Text(vm.labelFailure, color = MaterialTheme.colorScheme.error)
+    }
+    if (!vm.readingLabel) {
+        BeanFields(vm.bean) { change -> vm.editBean(change) }
+        val preset = vm.preset
+        if (!vm.bean.isEmpty) {
+            Hint(
+                preset?.let { "Process preset: ${it.processName} · ${it.tempMin}–${it.tempMax} °C · ${it.extractionNote}" }
+                    ?: "No process preset matches; the recipe still uses the process text."
+            )
+            vm.bean.daysSinceRoast()?.let { days -> Hint("Roasted $days days ago.") }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (!vm.bean.isEmpty) {
+            OutlinedButton(onClick = { vm.clearBean() }) { Text("Clear") }
+        }
+        Button(
+            onClick = { vm.nextFromBean() },
+            enabled = !vm.readingLabel,
+            modifier = Modifier.weight(1f)
+        ) {
+            Text(if (vm.bean.isEmpty) "Skip" else "Next", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun BeanFields(bean: BeanInfo, onChange: ((BeanInfo) -> BeanInfo) -> Unit) {
+    Field("Roaster", bean.roaster) { v -> onChange { it.copy(roaster = v) } }
+    Field("Coffee name", bean.name) { v -> onChange { it.copy(name = v) } }
+    Field("Origin", bean.origin) { v -> onChange { it.copy(origin = v) } }
+    Field("Process", bean.process) { v -> onChange { it.copy(process = v, presetName = "") } }
+    Field("Variety", bean.variety) { v -> onChange { it.copy(variety = v) } }
+    Field("Roast on the bag (light, filter, omni…)", bean.roastLevel) { v -> onChange { it.copy(roastLevel = v) } }
+    Field("Tasting notes", bean.tastingNotes, singleLine = false) { v -> onChange { it.copy(tastingNotes = v) } }
+    Field("Roast date (yyyy-mm-dd)", bean.roastDate) { v -> onChange { it.copy(roastDate = v) } }
+}
+
+@Composable
+private fun Field(label: String, value: String, singleLine: Boolean = true, onValue: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValue,
+        label = { Text(label) },
+        singleLine = singleLine,
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+// ---------------------------------------------------------------- 3. roast, brew, taste
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun BrewChoiceStep(vm: EzBrewViewModel) {
+    Title("Roast, brew and taste")
+    val bag = vm.roastFromBag()
+    when {
+        vm.readingRoast -> {
+            Hint("Reading the roast from the photo…")
+            CircularProgressIndicator()
+        }
+        vm.photoRoast != null && bag != null && vm.photoRoast != bag ->
+            Text(
+                "The photo reads ${vm.photoRoast?.label}, the bag says ${bag.label}. Pick the one you trust.",
+                color = MaterialTheme.colorScheme.error
+            )
+        vm.roastFromPhoto && vm.readsLight ->
+            Text("This roast reads light. Manual is recommended.", color = MaterialTheme.colorScheme.primary)
+        vm.roastFromPhoto -> Hint("The photo reads as ${vm.roast.label}. Change it below if it looks wrong.")
+        bag != null -> Hint("From the bag: ${bag.label}.")
+        vm.roastFailure.isNotBlank() -> Hint("The photo was not read. ${vm.roastFailure} Choose a roast class.")
+        else -> Hint("Choose a roast class.")
+    }
+    if (!vm.readingRoast) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoastClass.entries.forEach { option ->
+                FilterChip(selected = vm.roast == option, onClick = { vm.chooseRoast(option) }, label = { Text(option.label) })
+            }
+        }
+    }
+
+    Label("Brew")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         FilterChip(selected = vm.manual, onClick = { vm.chooseManual(true) }, label = { Text("Manual") })
         FilterChip(selected = !vm.manual, onClick = { vm.chooseManual(false) }, label = { Text("Espresso") })
     }
-    if (!vm.manual) {
-        Text(
-            "Espresso gives a grind and temperature. The brew screen runs manual methods only.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    if (!vm.manual) Hint("Espresso gives a grind, ratio and temperature. The brew screen runs manual methods only.")
+
+    Label("Taste target")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        EzTaste.entries.forEach { option ->
+            FilterChip(selected = vm.taste == option, onClick = { vm.chooseTaste(option) }, label = { Text(option.label) })
+        }
     }
-    NextButton(enabled = !vm.busy, label = "Next") { vm.nextFromBrewChoice() }
+    Hint(vm.taste.description)
+    NextButton(enabled = !vm.busy, label = "Get the recipe") { vm.nextFromBrewChoice() }
 }
+
+// ---------------------------------------------------------------- 4. grinder
 
 @Composable
 private fun GrindStep(vm: EzBrewViewModel) {
-    val grinderName = vm.grinder?.label.orEmpty()
-    Text("Grind size", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    Text(
-        "Choose a grinder. Timemore Sculptor 078 is about 25 µm of burr travel per step.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
+    Title("Grind")
+    val plan = vm.plan
+    when {
+        vm.loadingPlan -> {
+            Hint("Working out the recipe for these beans…")
+            CircularProgressIndicator()
+        }
+        plan != null && plan.fromDevice -> {
+            Hint("Using the on-device recipe. ${vm.planFailure}")
+            TextButton(onClick = { vm.retryPlan() }) { Text("Ask OpenAI again") }
+        }
+    }
+    Hint("Pick your grinder. The grind is worked out once for these beans and converted, so every grinder gets the same grind.")
     EZ_GRINDERS.forEach { option ->
         FilterChip(
             selected = vm.grinder == option,
@@ -174,52 +277,52 @@ private fun GrindStep(vm: EzBrewViewModel) {
             modifier = Modifier.fillMaxWidth()
         )
     }
-    if (vm.loadingGrind) {
-        Text("Getting a grind for $grinderName…")
-        CircularProgressIndicator()
-    }
-    vm.advice?.let { show ->
-        if (show.fromDevice) {
-            Text(
-                "Using the on-device suggestion. ${vm.adviceFailure}",
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val grind = vm.grind
+    if (plan != null && grind != null) {
+        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${vm.grinder?.label}: ${grind.display}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Hint("${grind.grindSize.label} · same as ${clicks(plan.c40Clicks)} clicks on a ${GrindBridge.REFERENCE}")
+                grind.note?.let { Hint(it) }
+            }
         }
-        Text(
-            "Grind for $grinderName: ${show.grindSetting}",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold
-        )
     }
-    NextButton(enabled = vm.advice != null && !vm.loadingGrind, label = "Next") { vm.nextFromGrind() }
+    NextButton(enabled = plan != null && vm.grinder != null && !vm.loadingPlan, label = "Next") { vm.nextFromGrind() }
 }
 
+// ---------------------------------------------------------------- 5. recipe
+
 @Composable
-private fun MethodStep(vm: EzBrewViewModel) {
-    val show = vm.advice
-    Text("Method and temperature", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    if (show == null) {
-        Text("Go back and get a grind setting first.")
+private fun RecipeStep(vm: EzBrewViewModel) {
+    val plan = vm.plan
+    val grind = vm.grind
+    Title("Recipe")
+    if (plan == null || grind == null) {
+        Text("Go back and pick a grinder first.")
         return
     }
-    if (show.fromDevice) {
-        Text(
-            "Using the on-device suggestion. ${vm.adviceFailure}",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-    }
-    Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        shape = RoundedCornerShape(12.dp)
-    ) {
+    if (plan.fromDevice) Hint("Using the on-device recipe. ${vm.planFailure}")
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(show.methodName, fontWeight = FontWeight.SemiBold)
-            Text("${show.tempMin}–${show.tempMax}°C")
-            Text("Grind: ${show.grindSetting}")
+            Text(plan.methodName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+            Text("${plan.tempMin}–${plan.tempMax} °C")
+            Text(ratioText(plan.ratio, plan.espresso))
+            Text("Grind: ${grind.display} on ${vm.grinder?.label}")
+            Text("Taste target: ${plan.taste.label}")
         }
     }
-    NextButton(enabled = true, label = "Next") { vm.nextFromMethod() }
+    if (plan.why.isNotBlank()) {
+        Label("Why")
+        Hint(plan.why)
+    }
+    if (plan.tip.isNotBlank()) {
+        Label("Tip")
+        Hint(plan.tip)
+    }
+    NextButton(enabled = true, label = "Next") { vm.nextFromRecipe() }
 }
+
+// ---------------------------------------------------------------- 6. ready
 
 @Composable
 private fun ReadyStep(
@@ -227,47 +330,73 @@ private fun ReadyStep(
     onNavigateBack: () -> Unit,
     onReady: (BeanBrewStart) -> Unit
 ) {
-    val show = vm.advice
-    if (show == null) {
-        Text("Go back and get a grind setting first.")
+    val plan = vm.plan
+    val grind = vm.grind
+    if (plan == null || grind == null) {
+        Text("Go back and pick a grinder first.")
         return
     }
-    if (show.espresso) {
-        Text("Your espresso starting point", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-        Text("${vm.grinder?.label.orEmpty()} · ${show.grindSetting} · ${show.tempMin}–${show.tempMax}°C")
-        Text(
-            "The brew screen runs manual methods only, so espresso ends here. Dial in from this grind by taste.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Button(onClick = onNavigateBack, modifier = Modifier.fillMaxWidth()) {
-            Text("Done", fontWeight = FontWeight.Bold)
-        }
+    val beanName = vm.bean.displayName
+    if (plan.espresso) {
+        Title("Your espresso starting point")
+        if (beanName.isNotBlank()) Text(beanName, fontWeight = FontWeight.SemiBold)
+        Text("${vm.grinder?.label.orEmpty()} · ${grind.display} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, true)}")
+        Hint("The brew screen runs manual methods only, so espresso ends here. Dial in from this grind by taste.")
+        Button(onClick = onNavigateBack, modifier = Modifier.fillMaxWidth()) { Text("Done", fontWeight = FontWeight.Bold) }
         return
     }
-    Text("Ready to Brew?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-    Text(
-        "Opens the brew screen with these choices. You can still change them.",
-        color = MaterialTheme.colorScheme.onSurfaceVariant
-    )
-    Text("${show.methodName} · ${show.tempMin}–${show.tempMax}°C · ${show.grindSetting}")
-    if (vm.grinder?.dashboardId == null) {
-        Text(
-            "${vm.grinder?.label.orEmpty()} is not on the brew screen's dial wheel. Set ${show.grindSetting} on the grinder yourself.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+    Title("Ready to Brew?")
+    Hint("Opens the brew screen with these choices. You can still change them.")
+    if (beanName.isNotBlank()) Text(beanName, fontWeight = FontWeight.SemiBold)
+    Text("${plan.methodName} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, false)} · ${grind.display}")
+    if (!vm.bean.isEmpty && vm.bean.savedId == null) Hint("The beans are saved to your bean list, so the journal can follow them.")
+    if (grind.wheelLabel == null) {
+        Hint("${vm.grinder?.label.orEmpty()} is set by hand: ${grind.display}. The journal records it.")
     }
     Button(
-        onClick = { vm.startPlan()?.let(onReady) },
+        onClick = { vm.ready(onReady) },
+        enabled = !vm.saving,
         modifier = Modifier.fillMaxWidth(),
         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
     ) {
-        Text("Ready to Brew?", fontWeight = FontWeight.Bold)
+        Text(if (vm.saving) "Saving…" else "Ready to Brew?", fontWeight = FontWeight.Bold)
     }
+}
+
+// ---------------------------------------------------------------- bits
+
+@Composable
+private fun Title(text: String) {
+    Text(text, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun Label(text: String) {
+    Text(text, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+}
+
+@Composable
+private fun Hint(text: String) {
+    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant)
 }
 
 @Composable
 private fun NextButton(enabled: Boolean, label: String, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text(label, fontWeight = FontWeight.Bold)
+    }
+}
+
+private fun clicks(value: Double): String =
+    if (value == value.roundToInt().toDouble()) value.roundToInt().toString()
+    else String.format(Locale.US, "%.1f", value)
+
+/** "1:16 · 240 g water for 15 g" or "1:2.0 · 36 g out from 18 g". */
+private fun ratioText(ratio: Double, espresso: Boolean): String {
+    val r = String.format(Locale.US, "%.1f", ratio).removeSuffix(".0")
+    return if (espresso) {
+        "1:$r · ${(18 * ratio).roundToInt()} g out from 18 g"
+    } else {
+        "1:$r · ${(15 * ratio).roundToInt()} g water for 15 g"
     }
 }

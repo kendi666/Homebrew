@@ -1,0 +1,154 @@
+package com.brewmaster.domain.roast
+
+import com.brewmaster.domain.model.GrindConversionProfile
+import com.brewmaster.domain.model.GrindSize
+import com.brewmaster.domain.model.Grinder
+import com.brewmaster.domain.usecase.GetGrindConversionProfilesUseCase
+import com.brewmaster.domain.usecase.GetGrindersUseCase
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
+/** A grind on one grinder, worked out from the reference grind. */
+data class EzGrind(
+    /** What the person sets, with the unit ("6.7 dial (67 clicks)", "29 steps"). */
+    val display: String,
+    /** The label for the brew screen's pour-over wheel. Null for espresso, off-wheel grinders, or a value off the wheel. */
+    val wheelLabel: String?,
+    /** Grind category the brew screen shows for this setting. */
+    val grindSize: GrindSize,
+    /** A caveat worth showing (approximate scale, past the end of the range). */
+    val note: String?
+)
+
+/**
+ * Ez Brew asks OpenAI for ONE grind per bean, in Comandante C40 MK4 clicks (the
+ * reference most published recipes use), then converts it here. Every grinder gets
+ * the same grind, switching grinders never asks again, and the numbers agree with
+ * Grind Convert because they use the same bridge (C40: 30 per click).
+ *
+ * Order: a Grind Convert profile when the grinder has one; otherwise the brew
+ * screen's own burr-travel model; Sculptor 078 at about 25 µm per step.
+ */
+object GrindBridge {
+    const val REFERENCE = "Comandante C40 MK4"
+    private const val C40_PER_CLICK = 30.0
+    private const val SCULPTOR_078_PER_STEP = 25.0
+
+    /** Brew-screen grinder id → Grind Convert profile id. K-Pro has no profile; it reads close to K-Ultra. */
+    private val PROFILE_FOR = mapOf(
+        "1zpresso_k_ultra" to "1zpresso_k_ultra",
+        "1zpresso_k_pro_max_plus" to "1zpresso_k_ultra",
+        "1zpresso_zp6" to "1zpresso_zp6",
+        "comandante_c40_mk4" to "comandante_c40",
+        "timemore_c3" to "timemore_c3"
+    )
+
+    /** Grind Convert profile unit → brew-screen wheel unit (ZP6 dial 4.3 is 43 clicks on the wheel). */
+    private val PROFILE_TO_WHEEL = mapOf("1zpresso_zp6" to 10.0)
+
+    fun convert(c40Clicks: Double, option: EzGrinderOption, espresso: Boolean): EzGrind {
+        val bridge = c40Clicks * C40_PER_CLICK
+        val reference = referenceSize(c40Clicks, espresso)
+        val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
+        val compact = option.label.lowercase(Locale.US).replace(" ", "")
+
+        if (compact.contains("sculptor") && compact.contains("078")) {
+            val steps = (bridge / SCULPTOR_078_PER_STEP).roundToInt().coerceAtLeast(1)
+            return EzGrind(
+                display = "$steps steps",
+                wheelLabel = null,
+                grindSize = reference,
+                note = "About ${SCULPTOR_078_PER_STEP.roundToInt()} µm per step, so treat it as a starting point."
+            )
+        }
+
+        val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
+            ?: if (compact.contains("guerrero")) "guerrero_gr64" else null
+        val profile = profileId?.let { id -> GetGrindConversionProfilesUseCase().invoke().find { it.id == id } }
+        if (profile != null) {
+            val raw = (bridge - profile.intercept) / profile.slope
+            val clamped = raw.coerceIn(profile.dialMin, profile.dialMax)
+            val dial = GrindConversionProfile.roundToStep(clamped, profile.dialStep)
+            val edge = if (abs(raw - clamped) > profile.dialStep) {
+                "That is past the end of this grinder's range; this is its closest setting."
+            } else {
+                null
+            }
+            val proxy = if (option.dashboardId == "1zpresso_k_pro_max_plus") {
+                "Read on the K-Ultra scale; K-Pro burrs are close but not the same."
+            } else {
+                null
+            }
+            val note = listOfNotNull(edge, proxy).joinToString(" ").ifBlank { null }
+            if (wheel != null) {
+                val factor = PROFILE_TO_WHEEL[profile.id] ?: 1.0
+                val extra = if (factor != 1.0) " (dial ${profile.formatDial(dial)})" else ""
+                return onWheel(wheel, dial * factor, espresso, reference, note, extra)
+            }
+            return EzGrind("${profile.formatDial(dial)} ${profile.unitLabel}", null, reference, note)
+        }
+
+        if (wheel != null) {
+            val units = (bridge - wheel.zeroOffsetMicrons) / wheel.micronsPerUnit
+            val dial = wheel.clicksToDial(units.roundToInt().coerceIn(0, wheel.maxUnits))
+            return onWheel(wheel, dial, espresso, reference, "Approximate: from this grinder's burr travel per ${wheel.unitLabel.removeSuffix("s")}.", "")
+        }
+
+        return EzGrind(
+            display = "≈ ${trim(c40Clicks)} clicks on a $REFERENCE",
+            wheelLabel = null,
+            grindSize = reference,
+            note = "No conversion for this grinder yet; use the Comandante number as a reference."
+        )
+    }
+
+    /** Category for the reference grind, from the brew screen's Comandante bands. */
+    fun referenceSize(c40Clicks: Double, espresso: Boolean): GrindSize {
+        if (espresso) return if (c40Clicks <= 12.0) GrindSize.EXTRA_FINE else GrindSize.FINE
+        val c40 = GetGrindersUseCase().invoke().find { it.id == "comandante_c40_mk4" }
+        return c40?.grindSizeForDial(c40Clicks)
+            ?: GrindSize.entries.minBy { abs(it.microns - c40Clicks * C40_PER_CLICK) }
+    }
+
+    /** Middle of a category on the Comandante, for the on-device recipe. */
+    fun referenceClicks(size: GrindSize, espresso: Boolean): Double {
+        if (espresso) return if (size == GrindSize.EXTRA_FINE) 10.0 else 13.0
+        val c40 = GetGrindersUseCase().invoke().find { it.id == "comandante_c40_mk4" }
+        val band = c40?.dialBands?.firstOrNull { it.size == size }
+        return band?.let { ((it.from + it.to) / 2).roundToInt().toDouble() }
+            ?: (size.microns / C40_PER_CLICK).roundToInt().toDouble()
+    }
+
+    private fun onWheel(
+        wheel: Grinder,
+        value: Double,
+        espresso: Boolean,
+        reference: GrindSize,
+        note: String?,
+        extra: String
+    ): EzGrind {
+        val step = wheel.dialStep.coerceAtLeast(0.05)
+        val rounded = (value / step).roundToInt() * step
+        val label = wheel.formatDial(rounded)
+        val unit = if (wheel.dialStep < 1.0) "dial" else wheel.unitLabel
+        val clicks = if (wheel.dialClickFactor != 1.0) " (${wheel.dialToClicks(rounded)} ${wheel.unitLabel})" else ""
+        val display = "$label $unit$clicks$extra"
+        if (espresso) return EzGrind(display, null, reference, note)
+        val onWheel = label in wheel.filterDialLabels()
+        val size = if (onWheel) {
+            wheel.grindSizeForDial(rounded) ?: wheel.nearestGrindSize(wheel.dialToClicks(rounded))
+        } else {
+            reference
+        }
+        val offWheel = if (onWheel) null else {
+            "Outside the brew screen's pour-over wheel (${wheel.formatDial(wheel.filterDialMin ?: 0.0)}–" +
+                "${wheel.formatDial(wheel.filterDialMax ?: 0.0)}), so the wheel keeps its own setting."
+        }
+        return EzGrind(display, label.takeIf { onWheel }, size, listOfNotNull(note, offWheel).joinToString(" ").ifBlank { null })
+    }
+
+    private fun trim(value: Double): String =
+        if (abs(value - value.roundToInt()) < 1e-6) value.roundToInt().toString()
+        else String.format(Locale.US, "%.1f", value)
+}
