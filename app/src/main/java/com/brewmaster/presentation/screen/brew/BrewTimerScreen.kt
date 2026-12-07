@@ -419,10 +419,12 @@ fun BrewTimerScreen(
                 elapsedSec = uiState.elapsedSeconds,
                 targetSec = calculation?.totalBrewTimeSec ?: 0,
                 adviceFor = viewModel::coachAdvice,
-                onDone = { rating, symptom ->
+                recipeTempMin = calculation?.tempMin ?: 93,
+                recipeTempMax = calculation?.tempMax ?: 93,
+                onDone = { rating, symptom, kettleTemp ->
                     scope.launch {
                         // Save before leaving, so popping the screen cannot cancel the write.
-                        if (rating != null) viewModel.saveToJournal(rating, symptom)
+                        if (rating != null) viewModel.saveToJournal(rating, symptom, kettleTemp)
                         viewModel.dismissCoach()
                         leaveBrew()
                     }

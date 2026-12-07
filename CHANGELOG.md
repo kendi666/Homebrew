@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Real kettle temperature** — the after-brew screen has − / + for the temperature you actually used, starting from the recipe's, and the journal saves that instead of the middle of the recipe's range. It can still be corrected in the journal's result dialog.
 - **Ez Brew, more precise** — six steps: bean photo (optional), the bag, roast + brew + taste target, grinder, recipe, ready.
   - **The bag**: scan the label (roaster, name, origin, process, variety, roast, tasting notes, roast date; copied, not guessed, and editable) or pick a saved bean. The process is matched to the app's presets (Anaerobic Natural, Infused, …). The photo and the bag are shown side by side when they disagree on the roast.
   - **Taste target**: Sweeter, Clean, Balanced, or Brighter / sour. It shapes the recipe and sets the brew screen's profile.
@@ -74,6 +75,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Dial wheel no longer overwrites Ez Brew** — the brew screen's dial wheel reported its old resting position when the screen opened, after Ez Brew had set the grind, which replaced the Ez Brew grinder (a Sculptor 078 grind was saved as K-Ultra 8.0) and the dial. The wheel now follows a dial set from outside and only reports a dial after it is actually moved.
+- **Journal result: grinder from the list** — the grinder is picked from the same list as Ez Brew (other grinders can still be typed), the grinder's scale is shown under the setting, and the next-brew advice is told that scale so a grind change lands on the grinder's own marks.
+- **Journal result: cup weight check** — a cup close to the water poured is flagged (the bed keeps about 2 g per g of coffee), with the estimate one tap away, since it made extraction read high (240 g of water as the cup read 22.3 % instead of about 19.7 %).
 - **Sculptor 078 in dial numbers** — Ez Brew and Grind Convert use Timemore's 078 chart (dial 0 ≈ 370 µm, 18 ≈ 1270 µm, half marks), so the 078 gets a dial setting instead of "steps", which the grinder does not have.
 - **Ez Brew grind stays put** — the grind no longer changes when you switch grinders and come back (Sculptor 078 went 20 → 18 steps): it is worked out once and converted. OpenAI is called with temperature 0 and a fixed seed so the same question gives the same answer.
 - **Ez Brew grinder off the wheel reaches the journal** — a Sculptor 078 or Guerrero grind from Ez Brew is kept on the brew screen (shown above the grinder list and in the brew bar) and saved to the journal, instead of the wheel's grinder and dial. Using the grind chips, grinder list, or moving the dial replaces it.

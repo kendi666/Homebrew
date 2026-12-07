@@ -52,13 +52,7 @@ object GrindBridge {
         val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
         val compact = option.label.lowercase(Locale.US).replace(" ", "")
 
-        val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
-            ?: when {
-                compact.contains("sculptor") && compact.contains("078") -> "timemore_sculptor_078"
-                compact.contains("guerrero") -> "guerrero_gr64"
-                else -> null
-            }
-        val profile = profileId?.let { id -> GetGrindConversionProfilesUseCase().invoke().find { it.id == id } }
+        val profile = profileFor(option, compact)
         if (profile != null) {
             val raw = (bridge - profile.intercept) / profile.slope
             val clamped = raw.coerceIn(profile.dialMin, profile.dialMax)
@@ -94,6 +88,51 @@ object GrindBridge {
             grindSize = reference,
             note = "No conversion for this grinder yet; use the Comandante number as a reference."
         )
+    }
+
+    /** The Ez Brew grinder a saved name refers to ("1Zpresso K-Ultra", "timemore sculptor 078"). */
+    fun optionFor(name: String?): EzGrinderOption? {
+        val key = name?.lowercase(Locale.US)?.replace(" ", "")?.takeIf { it.isNotBlank() } ?: return null
+        return EZ_GRINDERS.firstOrNull { it.label.lowercase(Locale.US).replace(" ", "") == key }
+            ?: EZ_GRINDERS.firstOrNull { option ->
+                // Partial names ("Sculptor 078", "C40") match; one or two letters do not.
+                val label = option.label.lowercase(Locale.US).replace(" ", "")
+                key.length >= 3 && (label.contains(key) || key.contains(label))
+            }
+    }
+
+    /**
+     * How the grinder is set, in words: unit, filter range and step. Null for a grinder
+     * the app does not know. Shown in the journal and sent to the AI so a grind change
+     * comes back in the grinder's own unit and on its own marks.
+     */
+    fun scaleHint(name: String?): String? {
+        val option = optionFor(name) ?: return null
+        val compact = option.label.lowercase(Locale.US).replace(" ", "")
+        val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
+        if (wheel != null && wheel.filterDialMin != null && wheel.filterDialMax != null) {
+            val unit = if (wheel.dialStep < 1.0) "dial" else wheel.unitLabel
+            val clicks = if (wheel.dialClickFactor != 1.0) {
+                "; one dial number is ${trim(wheel.dialClickFactor)} ${wheel.unitLabel}"
+            } else {
+                ""
+            }
+            return "${option.label}: $unit ${wheel.formatDial(wheel.filterDialMin)}–${wheel.formatDial(wheel.filterDialMax)} " +
+                "for pour-over, in steps of ${trim(wheel.dialStep)}$clicks"
+        }
+        val profile = profileFor(option, compact) ?: return null
+        val marks = if (profile.dialStep == 0.5) "half marks" else "steps of ${trim(profile.dialStep)}"
+        return "${option.label}: ${profile.unitLabel} ${profile.formatDial(profile.dialMin)}–${profile.formatDial(profile.dialMax)}, in $marks"
+    }
+
+    private fun profileFor(option: EzGrinderOption, compact: String): GrindConversionProfile? {
+        val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
+            ?: when {
+                compact.contains("sculptor") && compact.contains("078") -> "timemore_sculptor_078"
+                compact.contains("guerrero") -> "guerrero_gr64"
+                else -> null
+            }
+        return profileId?.let { id -> GetGrindConversionProfilesUseCase().invoke().find { it.id == id } }
     }
 
     /** Category for the reference grind, from the brew screen's Comandante bands. */

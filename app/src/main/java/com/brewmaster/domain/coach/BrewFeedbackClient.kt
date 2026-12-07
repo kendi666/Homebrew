@@ -2,6 +2,7 @@ package com.brewmaster.domain.coach
 
 import com.brewmaster.domain.ai.OpenAiChat
 import com.brewmaster.domain.model.BrewLog
+import com.brewmaster.domain.roast.GrindBridge
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -52,6 +53,7 @@ object BrewFeedbackClient {
             This brew:
             ${describe(log, techniqueName, withAdvice = false)}
             Extraction: ${one(ext)} %.
+            ${GrindBridge.scaleHint(log.grinderName)?.let { "Grinder scale: $it. A grind \"to\" value must be on these marks." }.orEmpty()}
 
             Earlier brews of these beans, newest first:
             $historyText

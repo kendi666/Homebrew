@@ -56,6 +56,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.brewmaster.domain.coach.BrewResult
+import com.brewmaster.domain.roast.EZ_GRINDERS
+import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.domain.model.BrewLog
 import com.brewmaster.domain.model.GrindSize
 import java.text.SimpleDateFormat
@@ -432,6 +434,20 @@ private fun BrewResultDialog(
                         Text("Use the estimate")
                     }
                 }
+                // A cup this close to the water poured is almost always the water, not the drink:
+                // the bed keeps about 2 g per g of coffee, and the extraction would read too high.
+                if (cup != null && log.coffeeWeight > 0 && cup > log.waterWeight - log.coffeeWeight) {
+                    Text(
+                        text = "That is close to the ${log.waterWeight.toInt()} g of water poured. The cup is usually " +
+                            "about ${estimate.toInt()} g, because the coffee bed keeps water. Weigh the drink, " +
+                            "or extraction will read too high.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                    TextButton(onClick = { cupText = BrewResult.one(estimate) }) {
+                        Text("Use about ${estimate.toInt()} g")
+                    }
+                }
                 ext?.let { value ->
                     Spacer(Modifier.height(6.dp))
                     Text(
@@ -460,20 +476,37 @@ private fun BrewResultDialog(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = grinderText,
-                    onValueChange = { grinderText = it },
-                    label = { Text("Grinder") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                FieldLabel("Grinder")
+                val chosen = GrindBridge.optionFor(grinderText)?.label
+                ChipFlowRow(
+                    options = EZ_GRINDERS.map { it.label to it.label },
+                    selectedKey = chosen.orEmpty(),
+                    onSelect = { grinderText = it }
                 )
+                if (chosen == null) {
+                    OutlinedTextField(
+                        value = grinderText,
+                        onValueChange = { grinderText = it },
+                        label = { Text("Other grinder") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 OutlinedTextField(
                     value = settingText,
                     onValueChange = { settingText = it },
-                    label = { Text("Grinder setting (e.g. 25 steps)") },
+                    label = { Text("Grinder setting") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
+                GrindBridge.scaleHint(grinderText)?.let { scale ->
+                    Text(
+                        text = scale,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 Spacer(Modifier.height(10.dp))
                 OutlinedTextField(
                     value = notesText,

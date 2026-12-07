@@ -42,11 +42,18 @@ fun PostBrewCoachOverlay(
     elapsedSec: Int,
     targetSec: Int,
     adviceFor: (BrewSymptom?) -> BrewCoachAdvice,
-    /** [rating] is 1–5 when the cup should go to the journal, else null. */
-    onDone: (rating: Int?, symptom: BrewSymptom?) -> Unit
+    /** The recipe's range, shown as the starting point for the real kettle temperature. */
+    recipeTempMin: Int,
+    recipeTempMax: Int,
+    /**
+     * [rating] is 1–5 when the cup should go to the journal, else null.
+     * [kettleTemp] is the temperature the water really was, as set here.
+     */
+    onDone: (rating: Int?, symptom: BrewSymptom?, kettleTemp: Int) -> Unit
 ) {
     var selected by remember { mutableStateOf<BrewSymptom?>(null) }
     var rating by remember { mutableStateOf<Int?>(null) }
+    var kettleTemp by remember { mutableStateOf(((recipeTempMin + recipeTempMax) / 2).coerceIn(70, 100)) }
     val advice = remember(selected, elapsedSec, targetSec) { adviceFor(selected) }
 
     Box(
@@ -144,6 +151,43 @@ fun PostBrewCoachOverlay(
 
             Spacer(modifier = Modifier.height(20.dp))
 
+            // The journal keeps the water you really used, not the recipe's suggestion.
+            Text(
+                text = "Kettle temperature you used",
+                style = MaterialTheme.typography.labelMedium,
+                color = TextSecondary
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "−",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = if (kettleTemp > 70) LimeGreen else TextSecondary,
+                    modifier = Modifier
+                        .clickable(enabled = kettleTemp > 70) { kettleTemp -= 1 }
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                )
+                Text(
+                    text = "$kettleTemp °C",
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = TextPrimary
+                )
+                Text(
+                    text = "+",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = if (kettleTemp < 100) LimeGreen else TextSecondary,
+                    modifier = Modifier
+                        .clickable(enabled = kettleTemp < 100) { kettleTemp += 1 }
+                        .padding(horizontal = 18.dp, vertical = 4.dp)
+                )
+            }
+            Text(
+                text = if (recipeTempMin == recipeTempMax) "Recipe: $recipeTempMin °C" else "Recipe: $recipeTempMin–$recipeTempMax °C",
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary,
+                modifier = Modifier.padding(bottom = 12.dp)
+            )
+
             Text(
                 text = "Rate it to save this brew to the journal",
                 style = MaterialTheme.typography.labelMedium,
@@ -165,7 +209,7 @@ fun PostBrewCoachOverlay(
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
-                onClick = { onDone(rating, selected) },
+                onClick = { onDone(rating, selected, kettleTemp) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LimeGreen,
                     contentColor = DarkBackground
@@ -184,7 +228,7 @@ fun PostBrewCoachOverlay(
                 color = TextSecondary,
                 modifier = Modifier
                     .padding(top = 12.dp)
-                    .clickable { onDone(null, null) }
+                    .clickable { onDone(null, null, kettleTemp) }
                     .padding(8.dp)
             )
         }

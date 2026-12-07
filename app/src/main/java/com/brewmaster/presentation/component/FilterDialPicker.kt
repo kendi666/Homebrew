@@ -23,6 +23,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -40,6 +42,7 @@ import com.brewmaster.presentation.theme.TextMuted
 import com.brewmaster.presentation.theme.TextPrimary
 import com.brewmaster.presentation.theme.TextSecondary
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
@@ -65,13 +68,24 @@ fun FilterDialPicker(
     val pickerHeight = 220.dp
     val step = grinder.dialStep
 
-    LaunchedEffect(grinder.id) {
+    val currentSelected by rememberUpdatedState(selectedDial)
+    val currentOnDialSelected by rememberUpdatedState(onDialSelected)
+
+    // Follow the dial when it is set from outside (Ez Brew, a recipe, the grind chips),
+    // instead of only when the grinder changes.
+    LaunchedEffect(grinder.id, selectedDial) {
         val idx = labels.indexOf(selectedDial).let { if (it >= 0) it else labels.size / 2 }
-        listState.scrollToItem(idx)
+        if (!listState.isScrollInProgress && listState.firstVisibleItemIndex != idx) {
+            listState.scrollToItem(idx)
+        }
     }
 
+    // Report a dial only after the wheel was actually moved. The first value is the wheel
+    // at rest when the screen opens; reporting it put a stale dial over the one Ez Brew
+    // had just set (a Sculptor 078 grind came back as the wheel's old K-Ultra 8.0).
     LaunchedEffect(listState, labels) {
         snapshotFlow { listState.isScrollInProgress }
+            .drop(1)
             .filter { scrolling -> !scrolling }
             .map {
                 val info = listState.layoutInfo
@@ -82,7 +96,9 @@ fun FilterDialPicker(
             }
             .distinctUntilChanged()
             .collect { index ->
-                labels.getOrNull(index)?.let(onDialSelected)
+                labels.getOrNull(index)
+                    ?.takeIf { it != currentSelected }
+                    ?.let(currentOnDialSelected)
             }
     }
 

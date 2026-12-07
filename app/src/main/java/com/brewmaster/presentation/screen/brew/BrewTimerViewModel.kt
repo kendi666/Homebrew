@@ -298,8 +298,12 @@ class BrewTimerViewModel @Inject constructor(
         )
     }
 
-    /** Writes this brew to the journal with the time Drawdown done recorded. */
-    suspend fun saveToJournal(rating: Int, symptom: BrewSymptom?) {
+    /**
+     * Writes this brew to the journal with the time Drawdown done recorded and the
+     * kettle temperature the person says they used ([kettleTemp]); without it, the
+     * middle of the recipe's range.
+     */
+    suspend fun saveToJournal(rating: Int, symptom: BrewSymptom?, kettleTemp: Int? = null) {
         val state = _uiState.value
         val calc = state.calculation ?: return
         val tasteNote = symptom?.let { "${it.label}. ${it.diagnosis}" }
@@ -312,7 +316,7 @@ class BrewTimerViewModel @Inject constructor(
                 ratio = if (calc.coffeeWeight > 0) calc.totalVolume / calc.coffeeWeight else 0.0,
                 coffeeWeight = calc.coffeeWeight,
                 isIce = calc.iceWeight > 0,
-                tempUsed = (calc.tempMin + calc.tempMax) / 2,
+                tempUsed = kettleTemp?.takeIf { it in 60..100 } ?: ((calc.tempMin + calc.tempMax) / 2),
                 rating = rating.coerceIn(1, 5),
                 notes = tasteNote,
                 createdAt = System.currentTimeMillis(),
