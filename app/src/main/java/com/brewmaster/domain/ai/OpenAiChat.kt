@@ -77,7 +77,7 @@ object OpenAiChat {
             }
             val current = reply
             val retry = when {
-                current == null -> true
+                current == null -> lastError !is java.net.SocketTimeoutException
                 current.status == 429 && !current.body.contains("insufficient_quota") -> true
                 current.status >= 500 -> true
                 else -> false

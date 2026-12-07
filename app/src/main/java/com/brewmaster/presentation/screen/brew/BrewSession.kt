@@ -13,7 +13,10 @@ data class BeanBrewStart(
     val tempMin: Int,
     val tempMax: Int,
     val dial: String? = null,
-    val grinderId: String? = null
+    val grinderId: String? = null,
+    /** A grinder that is not on the dial wheel (Sculptor 078, Guerrero), with its setting as text. */
+    val otherGrinder: String? = null,
+    val otherSetting: String? = null
 )
 
 object BrewSession {

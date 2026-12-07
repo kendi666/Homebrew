@@ -301,6 +301,16 @@ fun DashboardScreen(
             modifier = Modifier.fillMaxWidth()
         )
 
+        if (state.otherGrinder != null) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "Ez Brew grind: ${state.otherGrinder} · ${state.otherSetting.orEmpty()}. " +
+                    "The journal records this. Moving the dial below replaces it.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+
         Spacer(Modifier.height(12.dp))
         GrinderSelector(
             grinders = state.grinders,
@@ -366,7 +376,7 @@ fun DashboardScreen(
         StickyBrewBar(
             calculation = calc,
             isIce = state.brewMode == BrewMode.ICE,
-            dial = state.grinderClicks.ifBlank { null },
+            dial = state.otherSetting ?: state.grinderClicks.ifBlank { null },
             saveLabel = if (state.editingRecipeId != 0) "UPDATE" else "SAVE",
             onSave = viewModel::onSaveRecipeOpen,
             onStart = { onStartBrewing(calc) },
@@ -467,7 +477,7 @@ private fun StickyBrewBar(
         append("${formatWeight(calculation.coffeeWeight)}g")
         append(" · 1:$ratioText")
         append(" · ${calculation.tempMin}–${calculation.tempMax}°C")
-        dial?.let { append(" · dial $it") }
+        dial?.let { append(if (it.any(Char::isLetter)) " · $it" else " · dial $it") }
         if (isIce) append(" · ICE")
     }
 

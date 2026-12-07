@@ -52,16 +52,19 @@ object BrewResult {
         val grind = log.grinderSetting?.takeIf { it.isNotBlank() }
             ?.let { "${log.grinderName?.let { name -> "$name " }.orEmpty()}$it" }
             ?: "the grinder"
+        // "8.2" on a K-Ultra moves by tenths; "25 steps" or "24" clicks move by whole numbers.
+        val dialSetting = log.grinderSetting?.trim()?.let { Regex("""^\d+[.,]\d""").containsMatchIn(it) } == true
+        val amount = if (dialSetting) "0.2–0.3 on the dial" else "2–3 steps/clicks"
 
         return when {
             ext > EXT_MAX || (bitter && ext >= 20.0) -> listOf(
-                "Grind: $grind → 2–3 steps/clicks coarser",
+                "Grind: $grind → $amount coarser",
                 "Why: extraction ${pct(ext)}${if (bitter) " and a bitter finish" else ""} — a coarser grind drains faster and pulls less of the late, bitter compounds.",
                 "Expect: a shorter brew and extraction about 1 % lower."
             ).joinToString("\n")
 
             ext < EXT_MIN || (sour && ext <= 20.0) -> listOf(
-                "Grind: $grind → 2–3 steps/clicks finer",
+                "Grind: $grind → $amount finer",
                 "Why: extraction ${pct(ext)}${if (sour) " and a sour or thin taste" else ""} — the cup needs more pulled from the coffee.",
                 "Expect: a longer brew and extraction about 1 % higher."
             ).joinToString("\n")

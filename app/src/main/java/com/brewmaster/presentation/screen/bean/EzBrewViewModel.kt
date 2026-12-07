@@ -228,15 +228,18 @@ class EzBrewViewModel @Inject constructor(
         val grindSize = if (wheelGrinder != null && dial != null) {
             wheelGrinder.grindSizeForDial(dial) ?: wheelGrinder.nearestGrindSize(wheelGrinder.dialToClicks(dial))
         } else {
-            planFor(show.roast).manualGrind
+            EzBrewClient.grindSizeOffWheel(option, show.grindSetting) ?: planFor(show.roast).manualGrind
         }
+        val offWheel = option != null && option.dashboardId == null
         return BeanBrewStart(
             techniqueId = show.methodId,
             grindSize = grindSize,
             tempMin = show.tempMin,
             tempMax = show.tempMax,
             dial = show.dashboardDial,
-            grinderId = option?.dashboardId
+            grinderId = option?.dashboardId,
+            otherGrinder = option?.label?.takeIf { offWheel },
+            otherSetting = show.grindSetting.takeIf { offWheel }
         )
     }
 

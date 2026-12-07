@@ -218,6 +218,19 @@ object EzBrewClient {
         )
     }
 
+    /**
+     * Grind category for a grinder that is not on the wheel, from its own setting.
+     * Sculptor 078 uses the same 25 µm per step as the rest of Ez Brew. Null when unknown.
+     */
+    fun grindSizeOffWheel(option: EzGrinderOption?, setting: String): GrindSize? {
+        option ?: return null
+        val compact = option.label.lowercase(Locale.US).replace(" ", "")
+        if (!(compact.contains("sculptor") && compact.contains("078"))) return null
+        val steps = parseNumber(setting) ?: return null
+        val microns = steps * 25.0
+        return GrindSize.entries.minBy { abs(it.microns - microns) }
+    }
+
     /** Starting espresso temperatures per roast class. Darker roasts extract more easily. */
     fun espressoTemps(roast: RoastClass): Pair<Int, Int> = when (roast) {
         RoastClass.ESPRESSO -> 89 to 92

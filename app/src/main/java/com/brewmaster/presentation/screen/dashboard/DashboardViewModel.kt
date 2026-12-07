@@ -63,7 +63,13 @@ data class DashboardUiState(
     val editingBeanName: String = "",
     val editingNotes: String = "",
     /** When true, brew temperature is the number the user set, not the profile suggestion. */
-    val tempOverride: Boolean = false
+    val tempOverride: Boolean = false,
+    /**
+     * Grinder from Ez Brew that is not on the wheel, and its setting. The journal records
+     * these instead of the wheel's grinder. Cleared when the grind chip, grinder, or dial changes.
+     */
+    val otherGrinder: String? = null,
+    val otherSetting: String? = null
 )
 
 @HiltViewModel
@@ -149,6 +155,8 @@ class DashboardViewModel @Inject constructor(
                 ratio = formatDecimal(technique.defaultRatio),
                 grindSize = grindSize,
                 grinderClicks = dial,
+                otherGrinder = plan.otherGrinder,
+                otherSetting = plan.otherSetting,
                 tempOverride = true,
                 customTempMin = plan.tempMin,
                 customTempMax = plan.tempMax,
@@ -225,7 +233,14 @@ class DashboardViewModel @Inject constructor(
     }
 
     fun onGrindSizeChanged(grindSize: GrindSize) {
-        _uiState.update { it.copy(grindSize = grindSize, grinderClicks = dialFor(it.selectedGrinder, grindSize)) }
+        _uiState.update {
+            it.copy(
+                grindSize = grindSize,
+                grinderClicks = dialFor(it.selectedGrinder, grindSize),
+                otherGrinder = null,
+                otherSetting = null
+            )
+        }
         recalculate()
     }
 
@@ -236,7 +251,7 @@ class DashboardViewModel @Inject constructor(
             current.isNotBlank() && (current in dials) -> current
             else -> dials.getOrNull(dials.size / 2).orEmpty()
         }
-        _uiState.update { it.copy(selectedGrinder = grinder, grinderClicks = dial) }
+        _uiState.update { it.copy(selectedGrinder = grinder, grinderClicks = dial, otherGrinder = null, otherSetting = null) }
         if (dial.isNotBlank()) {
             onGrinderClicksChanged(dial)
         } else {
@@ -253,7 +268,14 @@ class DashboardViewModel @Inject constructor(
                     grinder.grindSizeForDial(dial) ?: grinder.nearestGrindSize(grinder.dialToClicks(dial))
                 else -> state.grindSize
             }
-            state.copy(grinderClicks = clicks, grindSize = inferred)
+            // The wheel reports its position when it first appears; only a real move drops the Ez Brew grinder.
+            val moved = clicks != state.grinderClicks
+            state.copy(
+                grinderClicks = clicks,
+                grindSize = inferred,
+                otherGrinder = state.otherGrinder.takeUnless { moved },
+                otherSetting = state.otherSetting.takeUnless { moved }
+            )
         }
         recalculate()
     }
@@ -441,6 +463,8 @@ class DashboardViewModel @Inject constructor(
                 iceWeight = formatDecimal(recipe.iceWeight ?: 0.0),
                 selectedGrinder = recipeGrinder ?: it.selectedGrinder,
                 grinderClicks = grinderSetting.orEmpty(),
+                otherGrinder = null,
+                otherSetting = null,
                 targetProfile = recipe.targetProfile ?: it.targetProfile,
                 customSteps = recipe.customSteps ?: it.customSteps,
                 editingRecipeId = recipe.id,
@@ -551,8 +575,9 @@ class DashboardViewModel @Inject constructor(
             useExactTemp = state.tempOverride
         ).copy(
             processId = state.selectedProcess?.id ?: 0,
-            grinderName = state.selectedGrinder?.name?.takeIf { state.grinderClicks.isNotBlank() },
-            grinderSetting = state.grinderClicks.ifBlank { null }
+            grinderName = state.otherGrinder
+                ?: state.selectedGrinder?.name?.takeIf { state.grinderClicks.isNotBlank() },
+            grinderSetting = state.otherSetting ?: state.grinderClicks.ifBlank { null }
         )
 
         val clicks = parseClicks(state.grinderClicks)

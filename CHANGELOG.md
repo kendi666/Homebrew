@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Ez Brew grinder off the wheel reaches the journal** — a Sculptor 078 or Guerrero grind from Ez Brew is kept on the brew screen (shown above the grinder list and in the brew bar) and saved to the journal, instead of the wheel's grinder and dial. Sculptor steps set the grind size (25 µm per step). Using the grind chips, grinder list, or moving the dial replaces it.
+- **OpenAI retry** — a read timeout is not retried, so a slow reply is not sent (and billed) twice.
+- **On-device grind advice** — dial grinders (K-Ultra 8.2) are told to move 0.2–0.3 on the dial; click and step grinders 2–3 clicks.
 - **Database schema** — Room schema 10 is exported with the brew-result columns, so the v9→v10 migration can be checked.
 - **Ez Brew grind reaches the brew screen** — the OpenAI grind is asked for in the brew-screen wheel's own unit and range (ZP6 in clicks, K-Pro and K-Ultra as a dial number), commas and words around the number are ignored, and a reply off by ten (85 clicks for an 8.5 dial) is moved onto the wheel. A number outside the grinder's range is rejected and the on-device suggestion is shown with the reason. Before, ZP6 and K-Pro answers were silently replaced on the brew screen.
 - **Ez Brew grind category** — Ready to Brew sets the grind size from the dial the advice gave, so the calculation and the dial agree.
