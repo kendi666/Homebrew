@@ -1,9 +1,14 @@
 package com.brewmaster.domain.roast
 
+import android.util.Base64
 import com.brewmaster.domain.model.GrindSize
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.model.planFor
 import com.brewmaster.domain.usecase.GetGrindConversionProfilesUseCase
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.roundToInt
 
 data class EzGrinderOption(
@@ -45,25 +50,99 @@ data class EzBrewAdvice(
 )
 
 /**
- * Cursor user API keys can start coding agents. They cannot request a vision
- * completion. Do not log the key. Do not call Cloud Agents for a bean photo.
+ * An sk- key calls OpenAI vision. A crsr_ key cannot. Do not log the key.
  */
 object EzBrewClient {
     const val NO_VISION = "A Cursor API key cannot request a photo completion. Cursor's API runs coding agents, not a vision model that returns text."
+    private const val OPENAI = "https://api.openai.com/v1/chat/completions"
+    private val METHODS = mapOf(
+        "hoffmann" to "James Hoffmann",
+        "kasuya_46" to "Kasuya 4:6",
+        "neo_kasuya_10" to "Neo Kasuya 10",
+        "matt_winton_5_pour" to "Winton 5 Pour",
+        "rao" to "Scott Rao",
+        "osmotic" to "Osmotic Flow",
+        "hario_switch_hybrid" to "Hario Switch Hybrid",
+        "ryan_wibawa" to "Ryan Wibawa",
+        "kasuya_devils" to "Devil's Recipe",
+        "single_cup" to "Single Cup",
+        "george_peng_2025" to "George Peng 2025",
+        "selene" to "Selene",
+        "bypass" to "Bypass"
+    )
 
-    fun readRoast(apiKey: String, @Suppress("UNUSED_PARAMETER") jpeg: ByteArray): EzOutcome {
-        if (apiKey.isBlank()) return EzOutcome(null, "API key is empty.")
-        return EzOutcome(null, NO_VISION)
+    fun readRoast(apiKey: String, jpeg: ByteArray): EzOutcome {
+        val prompt = """
+            Look at the coffee beans by color and surface only.
+            Ignore every word, label, and printed roast name in the picture.
+            Do not give an Agtron number.
+            readsLight is true only when the beans look light.
+            roast is espresso, omni, or filter.
+            Reply with JSON only: {"roast":"filter","readsLight":true}
+        """.trimIndent()
+        val raw = vision(apiKey, jpeg, prompt)
+        val json = raw.json ?: return EzOutcome(null, raw.error ?: "The OpenAI call failed.")
+        val roast = roastOf(json.optString("roast"))
+            ?: return EzOutcome(null, "OpenAI replied, but the roast class was missing.")
+        return EzOutcome(
+            EzBrewAdvice(
+                roast = roast,
+                readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
+                grindSetting = "",
+                methodId = "",
+                methodName = "",
+                tempMin = 0,
+                tempMax = 0,
+                fromDevice = false
+            ),
+            null
+        )
     }
 
-    fun advise(
-        apiKey: String,
-        @Suppress("UNUSED_PARAMETER") jpeg: ByteArray,
-        @Suppress("UNUSED_PARAMETER") manual: Boolean,
-        @Suppress("UNUSED_PARAMETER") grinder: String
-    ): EzOutcome {
-        if (apiKey.isBlank()) return EzOutcome(null, "API key is empty.")
-        return EzOutcome(null, NO_VISION)
+    fun advise(apiKey: String, jpeg: ByteArray, manual: Boolean, grinder: String): EzOutcome {
+        val style = if (manual) "manual" else "espresso"
+        val prompt = """
+            Look at the coffee beans by color and surface only.
+            Ignore every word, label, and printed roast name in the picture.
+            Do not give an Agtron number.
+            The user will brew $style.
+            Grinder: $grinder.
+            Timemore Sculptor 078 moves the burrs about 25 microns per step. For that grinder, grindSetting is the step number.
+            For any other grinder, grindSetting is that grinder's own dial or clicks, not a micron size alone.
+            If the beans read light, prefer a manual filter method.
+            methodId must be one of: ${METHODS.keys.joinToString(", ")}.
+            Reply with JSON only:
+            {"roast":"filter","readsLight":true,"grindSetting":"24","grindUnit":"steps","methodId":"hoffmann","tempMin":94,"tempMax":97}
+        """.trimIndent()
+        val raw = vision(apiKey, jpeg, prompt)
+        val json = raw.json ?: return EzOutcome(null, raw.error ?: "The OpenAI call failed.")
+        val roast = roastOf(json.optString("roast")) ?: RoastClass.OMNI
+        val methodId = json.optString("methodId").takeIf { it in METHODS } ?: planFor(roast).techniqueId
+        val unit = json.optString("grindUnit")
+        val setting = json.optString("grindSetting").trim()
+        val shown = listOf(setting, unit).filter { it.isNotBlank() }.joinToString(" ")
+        var min = json.optInt("tempMin", 0)
+        var max = json.optInt("tempMax", 0)
+        if (min !in 80..100 || max !in 80..100) {
+            min = planFor(roast).tempMin
+            max = planFor(roast).tempMax
+        }
+        if (min > max) min = max
+        return EzOutcome(
+            EzBrewAdvice(
+                roast = roast,
+                readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
+                grindSetting = shown.ifBlank {
+                    fallbackDial(grinder, if (manual) planFor(roast).manualGrind else planFor(roast).espressoGrind)
+                },
+                methodId = methodId,
+                methodName = METHODS[methodId] ?: planFor(roast).techniqueName,
+                tempMin = min,
+                tempMax = max,
+                fromDevice = false
+            ),
+            null
+        )
     }
 
     fun fallback(roast: RoastClass, manual: Boolean, grinder: String): EzBrewAdvice {
@@ -105,5 +184,91 @@ object EzBrewClient {
             if (key.length >= 3 && key in compact) score += 3
         }
         return score
+    }
+
+    private fun roastOf(raw: String): RoastClass? = when (raw.trim().lowercase()) {
+        "espresso" -> RoastClass.ESPRESSO
+        "omni" -> RoastClass.OMNI
+        "filter" -> RoastClass.FILTER
+        else -> null
+    }
+
+    private data class Raw(val json: JSONObject?, val error: String?)
+
+    /** OpenAI vision. Only an sk- key is sent. The key is not logged. */
+    private fun vision(apiKey: String, jpeg: ByteArray, prompt: String): Raw {
+        if (apiKey.isBlank()) return Raw(null, "API key is empty.")
+        if (apiKey.startsWith("crsr_")) return Raw(null, NO_VISION)
+        if (!apiKey.startsWith("sk-")) {
+            return Raw(null, "This key is not an OpenAI key. A photo completion needs a key that starts with sk-.")
+        }
+        if (jpeg.isEmpty()) return Raw(null, "The photo could not be read.")
+        val image = Base64.encodeToString(jpeg, Base64.NO_WRAP)
+        val body = JSONObject()
+            .put("model", "gpt-4o-mini")
+            .put(
+                "messages",
+                JSONArray().put(
+                    JSONObject().put("role", "user").put(
+                        "content",
+                        JSONArray()
+                            .put(JSONObject().put("type", "text").put("text", prompt))
+                            .put(
+                                JSONObject().put("type", "image_url").put(
+                                    "image_url",
+                                    JSONObject().put("url", "data:image/jpeg;base64,$image")
+                                )
+                            )
+                    )
+                )
+            )
+        val connection = (URL(OPENAI).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 20_000
+            readTimeout = 45_000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json")
+            setRequestProperty("Authorization", "Bearer $apiKey")
+        }
+        return try {
+            connection.outputStream.use { it.write(body.toString().toByteArray()) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (status !in 200..299) return Raw(null, openAiError(status, text, apiKey))
+            val content = JSONObject(text)
+                .getJSONArray("choices")
+                .getJSONObject(0)
+                .getJSONObject("message")
+                .getString("content")
+            val json = jsonObject(content)
+            if (json != null) Raw(json, null)
+            else Raw(null, "OpenAI replied, but it was not JSON. ${clip(content, apiKey)}")
+        } catch (error: Exception) {
+            Raw(null, "Could not reach OpenAI. ${error.javaClass.simpleName}")
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun openAiError(status: Int, body: String, apiKey: String): String {
+        val message = runCatching {
+            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
+        }.getOrDefault("")
+        val detail = clip(message.ifBlank { body }, apiKey)
+        return if (detail.isBlank()) "OpenAI API $status." else "OpenAI API $status: $detail"
+    }
+
+    private fun jsonObject(text: String): JSONObject? {
+        val trimmed = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return runCatching { JSONObject(trimmed.substring(start, end + 1)) }.getOrNull()
+    }
+
+    private fun clip(text: String, apiKey: String): String {
+        val hidden = if (apiKey.isBlank()) text else text.replace(apiKey, "[key]")
+        return hidden.replace('\n', ' ').trim().take(180)
     }
 }

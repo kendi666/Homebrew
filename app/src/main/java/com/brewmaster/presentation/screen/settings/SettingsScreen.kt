@@ -65,7 +65,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 .padding(16.dp)
         ) {
             Text(
-                text = "Cursor API key. It stays on this phone. Cursor does not offer a photo completion for this key, so Ez Brew uses the on-device suggestion.",
+                text = "API key for Ez Brew. An OpenAI key (sk-) reads the photo. A Cursor key (crsr_) cannot. It stays on this phone.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -76,7 +76,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                     key = it
                     saved = false
                 },
-                label = { Text("Cursor API key") },
+                label = { Text("API key") },
                 singleLine = true,
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
