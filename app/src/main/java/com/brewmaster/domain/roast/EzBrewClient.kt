@@ -31,6 +31,12 @@ val EZ_GRINDERS = listOf(
     EzGrinderOption("MHW-3 Bomber Blade R3", "mhw3bomber_blade_r3")
 )
 
+data class EzOutcome(
+    val advice: EzBrewAdvice?,
+    /** Why the Cursor call did not produce advice. Null when [advice] came from Cursor. */
+    val error: String?
+)
+
 data class EzBrewAdvice(
     val roast: RoastClass,
     val readsLight: Boolean,
@@ -49,7 +55,7 @@ data class EzBrewAdvice(
  * The prompt tells the model to ignore text printed on the photo.
  */
 object EzBrewClient {
-    private const val ENDPOINT = "https://api.openai.com/v1/chat/completions"
+    private const val API = "https://api.cursor.com"
     private val METHODS = mapOf(
         "hoffmann" to "James Hoffmann",
         "kasuya_46" to "Kasuya 4:6",
@@ -66,30 +72,36 @@ object EzBrewClient {
         "bypass" to "Bypass"
     )
 
-    fun readRoast(apiKey: String, jpeg: ByteArray): EzBrewAdvice? {
+    fun readRoast(apiKey: String, jpeg: ByteArray): EzOutcome {
+        if (apiKey.isBlank()) return EzOutcome(null, "API key is empty.")
         val prompt = """
             Look at the coffee beans by color and surface only.
             Ignore every word, label, and printed roast name in the picture.
-            Do not give an Agtron number.
+            Do not give an Agtron number. Do not change any files.
             readsLight is true only when the beans look light.
             roast is espresso, omni, or filter.
             Reply with JSON only: {"roast":"filter","readsLight":true}
         """.trimIndent()
-        val json = call(apiKey, jpeg, prompt) ?: return null
-        val roast = roastOf(json.optString("roast")) ?: return null
-        return EzBrewAdvice(
-            roast = roast,
-            readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
-            grindSetting = "",
-            methodId = "",
-            methodName = "",
-            tempMin = 0,
-            tempMax = 0,
-            fromDevice = false
+        val raw = runAgent(apiKey, jpeg, prompt)
+        val json = raw.json ?: return EzOutcome(null, raw.error ?: "The Cursor call failed.")
+        val roast = roastOf(json.optString("roast"))
+            ?: return EzOutcome(null, "Cursor replied, but the roast class was missing.")
+        return EzOutcome(
+            EzBrewAdvice(
+                roast = roast,
+                readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
+                grindSetting = "",
+                methodId = "",
+                methodName = "",
+                tempMin = 0,
+                tempMax = 0,
+                fromDevice = false
+            ),
+            null
         )
     }
 
-    fun advise(apiKey: String, jpeg: ByteArray, manual: Boolean, grinder: String): EzBrewAdvice? {
+    fun advise(apiKey: String, jpeg: ByteArray, manual: Boolean, grinder: String): EzOutcome {
         val style = if (manual) "manual" else "espresso"
         val prompt = """
             Look at the coffee beans by color and surface only.
@@ -101,10 +113,13 @@ object EzBrewClient {
             For any other grinder, grindSetting is that grinder's own dial or clicks, not a micron size alone.
             If the beans read light, prefer a manual filter method.
             methodId must be one of: ${METHODS.keys.joinToString(", ")}.
+            Do not change any files.
             Reply with JSON only:
             {"roast":"filter","readsLight":true,"grindSetting":"24","grindUnit":"steps","methodId":"hoffmann","tempMin":94,"tempMax":97}
         """.trimIndent()
-        val json = call(apiKey, jpeg, prompt) ?: return null
+        if (apiKey.isBlank()) return EzOutcome(null, "API key is empty.")
+        val raw = runAgent(apiKey, jpeg, prompt)
+        val json = raw.json ?: return EzOutcome(null, raw.error ?: "The Cursor call failed.")
         val roast = roastOf(json.optString("roast")) ?: RoastClass.OMNI
         val methodId = json.optString("methodId").takeIf { it in METHODS } ?: planFor(roast).techniqueId
         val unit = json.optString("grindUnit")
@@ -117,15 +132,18 @@ object EzBrewClient {
             max = planFor(roast).tempMax
         }
         if (min > max) min = max
-        return EzBrewAdvice(
-            roast = roast,
-            readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
-            grindSetting = shown.ifBlank { fallbackDial(grinder, if (manual) planFor(roast).manualGrind else planFor(roast).espressoGrind) },
-            methodId = methodId,
-            methodName = METHODS[methodId] ?: planFor(roast).techniqueName,
-            tempMin = min,
-            tempMax = max,
-            fromDevice = false
+        return EzOutcome(
+            EzBrewAdvice(
+                roast = roast,
+                readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
+                grindSetting = shown.ifBlank { fallbackDial(grinder, if (manual) planFor(roast).manualGrind else planFor(roast).espressoGrind) },
+                methodId = methodId,
+                methodName = METHODS[methodId] ?: planFor(roast).techniqueName,
+                tempMin = min,
+                tempMax = max,
+                fromDevice = false
+            ),
+            null
         )
     }
 
@@ -177,51 +195,107 @@ object EzBrewClient {
         else -> null
     }
 
-    private fun call(apiKey: String, jpeg: ByteArray, prompt: String): JSONObject? {
-        if (apiKey.isBlank() || jpeg.isEmpty()) return null
+    private data class Raw(val json: JSONObject?, val error: String?)
+
+    /** Cursor Cloud Agents API. No repository, so the run only answers. */
+    private fun runAgent(apiKey: String, jpeg: ByteArray, prompt: String): Raw {
+        if (jpeg.isEmpty()) return Raw(null, "The photo could not be read.")
         val image = Base64.encodeToString(jpeg, Base64.NO_WRAP)
         val body = JSONObject()
-            .put("model", "gpt-4o-mini")
+            .put("name", "Ez Brew")
             .put(
-                "messages",
-                JSONArray().put(
-                    JSONObject()
-                        .put("role", "user")
-                        .put(
-                            "content",
-                            JSONArray()
-                                .put(JSONObject().put("type", "text").put("text", prompt))
-                                .put(
-                                    JSONObject()
-                                        .put("type", "image_url")
-                                        .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$image"))
-                                )
+                "prompt",
+                JSONObject()
+                    .put("text", prompt)
+                    .put(
+                        "images",
+                        JSONArray().put(
+                            JSONObject().put("data", image).put("mimeType", "image/jpeg")
                         )
-                )
+                    )
             )
-        val connection = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 15_000
+        val created = request(apiKey, "POST", "/v1/agents", body.toString())
+        if (created.status !in 200..299) return Raw(null, created.error)
+        val createdJson = created.json ?: return Raw(null, "Cursor did not return an agent.")
+        val agentId = createdJson.optJSONObject("agent")?.optString("id").orEmpty()
+        val runId = createdJson.optJSONObject("run")?.optString("id").orEmpty()
+            .ifBlank { createdJson.optJSONObject("agent")?.optString("latestRunId").orEmpty() }
+        if (agentId.isBlank() || runId.isBlank()) return Raw(null, "Cursor did not return a run.")
+        return try {
+            poll(apiKey, agentId, runId)
+        } finally {
+            request(apiKey, "DELETE", "/v1/agents/$agentId", null)
+        }
+    }
+
+    private fun poll(apiKey: String, agentId: String, runId: String): Raw {
+        repeat(40) {
+            val fetched = request(apiKey, "GET", "/v1/agents/$agentId/runs/$runId", null)
+            if (fetched.status !in 200..299) return Raw(null, fetched.error)
+            val run = fetched.json ?: return Raw(null, "Cursor returned an empty run.")
+            when (run.optString("status")) {
+                "FINISHED" -> {
+                    val text = run.optString("result")
+                    val json = jsonObject(text)
+                    return if (json != null) Raw(json, null)
+                    else Raw(null, "Cursor replied, but it was not JSON. ${clip(text, apiKey)}")
+                }
+                "ERROR", "CANCELLED", "EXPIRED" -> {
+                    val detail = run.optString("result").ifBlank { run.optString("status") }
+                    return Raw(null, "Cursor run ${run.optString("status")}: ${clip(detail, apiKey)}")
+                }
+            }
+            Thread.sleep(3_000)
+        }
+        return Raw(null, "Cursor did not finish within 2 minutes.")
+    }
+
+    private data class HttpResult(val status: Int, val json: JSONObject?, val error: String)
+
+    private fun request(apiKey: String, method: String, path: String, body: String?): HttpResult {
+        val connection = (URL("$API$path").openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 20_000
             readTimeout = 30_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
             setRequestProperty("Authorization", "Bearer $apiKey")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
         }
         return try {
-            connection.outputStream.use { it.write(body.toString().toByteArray()) }
-            val stream = if (connection.responseCode in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() } ?: return null
-            if (connection.responseCode !in 200..299) return null
-            val content = JSONObject(text)
-                .getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content")
-            JSONObject(content.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim())
-        } catch (_: Exception) {
-            null
+            if (body != null) connection.outputStream.use { it.write(body.toByteArray()) }
+            val status = connection.responseCode
+            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            val json = if (status in 200..299) runCatching { JSONObject(text) }.getOrNull() else null
+            HttpResult(status, json, if (status in 200..299) "" else httpError(status, text, apiKey))
+        } catch (error: Exception) {
+            HttpResult(0, null, "Could not reach Cursor. ${error.javaClass.simpleName}")
         } finally {
             connection.disconnect()
         }
+    }
+
+    private fun httpError(status: Int, body: String, apiKey: String): String {
+        val message = runCatching {
+            val obj = JSONObject(body)
+            obj.optJSONObject("error")?.optString("message").orEmpty().ifBlank { obj.optString("message") }
+        }.getOrDefault("")
+        val detail = clip(message.ifBlank { body }, apiKey)
+        return if (detail.isBlank()) "Cursor API returned $status." else "Cursor API $status: $detail"
+    }
+
+    private fun jsonObject(text: String): JSONObject? {
+        val trimmed = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        val start = trimmed.indexOf('{')
+        val end = trimmed.lastIndexOf('}')
+        if (start < 0 || end <= start) return null
+        return runCatching { JSONObject(trimmed.substring(start, end + 1)) }.getOrNull()
+    }
+
+    private fun clip(text: String, apiKey: String): String {
+        val hidden = if (apiKey.isBlank()) text else text.replace(apiKey, "[key]")
+        return hidden.replace('\n', ' ').trim().take(180)
     }
 }

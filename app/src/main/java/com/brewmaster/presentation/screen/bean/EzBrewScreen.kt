@@ -78,6 +78,7 @@ fun EzBrewScreen(
     var grinder by remember { mutableStateOf<EzGrinderOption?>(null) }
     var advice by remember { mutableStateOf<EzBrewAdvice?>(null) }
     var usedDevice by remember { mutableStateOf(false) }
+    var failureReason by remember { mutableStateOf("") }
 
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -139,24 +140,34 @@ fun EzBrewScreen(
                         step = 2
                         val bytes = jpeg
                         val key = AiKeyStore.read(context)
-                        if (bytes == null || key.isBlank()) {
+                        if (bytes == null) {
                             usedDevice = true
                             roastKnown = false
+                            failureReason = "The photo could not be read."
+                            return@NextButton
+                        }
+                        if (key.isBlank()) {
+                            usedDevice = true
+                            roastKnown = false
+                            failureReason = "API key is empty."
                             return@NextButton
                         }
                         busy = true
                         scope.launch {
                             val read = withContext(Dispatchers.IO) { EzBrewClient.readRoast(key, bytes) }
                             busy = false
-                            if (read == null) {
+                            val answer = read.advice
+                            if (answer == null) {
                                 usedDevice = true
                                 roastKnown = false
+                                failureReason = read.error ?: "The Cursor call failed."
                             } else {
                                 usedDevice = false
+                                failureReason = ""
                                 roastKnown = true
-                                roast = read.roast
-                                readsLight = read.readsLight
-                                if (read.readsLight) manual = true
+                                roast = answer.roast
+                                readsLight = answer.readsLight
+                                if (answer.readsLight) manual = true
                             }
                         }
                     }
@@ -169,7 +180,7 @@ fun EzBrewScreen(
                         Text("This roast reads light. Manual is recommended.", color = MaterialTheme.colorScheme.primary)
                     } else if (usedDevice) {
                         Text(
-                            "Using the on-device suggestion because the API key is empty or the call failed. Choose a roast class.",
+                            "Using the on-device suggestion. $failureReason Choose a roast class.",
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -208,7 +219,7 @@ fun EzBrewScreen(
                     advice?.let { show ->
                         if (show.fromDevice) {
                             Text(
-                                "Using the on-device suggestion because the API key is empty or the call failed.",
+                                "Using the on-device suggestion. $failureReason",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -225,10 +236,22 @@ fun EzBrewScreen(
                         val name = grinderText()
                         busy = true
                         scope.launch {
-                            val remote = if (!usedDevice && bytes != null && key.isNotBlank()) {
+                            val remote = if (bytes != null && key.isNotBlank()) {
                                 withContext(Dispatchers.IO) { EzBrewClient.advise(key, bytes, manual, name) }
-                            } else null
-                            advice = remote ?: EzBrewClient.fallback(roast, manual, name).also { usedDevice = true }
+                            } else {
+                                null
+                            }
+                            val answer = remote?.advice
+                            if (answer != null) {
+                                advice = answer
+                                failureReason = ""
+                                usedDevice = false
+                            } else {
+                                if (key.isBlank()) failureReason = "API key is empty."
+                                else if (remote?.error != null) failureReason = remote.error
+                                advice = EzBrewClient.fallback(roast, manual, name)
+                                usedDevice = true
+                            }
                             busy = false
                         }
                     }
@@ -241,7 +264,7 @@ fun EzBrewScreen(
                     } else {
                         if (show.fromDevice) {
                             Text(
-                                "Using the on-device suggestion because the API key is empty or the call failed.",
+                                "Using the on-device suggestion. $failureReason",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }

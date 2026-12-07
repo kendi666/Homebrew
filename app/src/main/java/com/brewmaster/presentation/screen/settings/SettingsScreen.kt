@@ -65,7 +65,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 .padding(16.dp)
         ) {
             Text(
-                text = "API key for Ez Brew. It stays on this phone and is not built into the app.",
+                text = "Cursor API key for Ez Brew. It stays on this phone and is not built into the app.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -76,7 +76,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                     key = it
                     saved = false
                 },
-                label = { Text("OpenAI API key") },
+                label = { Text("Cursor API key") },
                 singleLine = true,
                 visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
