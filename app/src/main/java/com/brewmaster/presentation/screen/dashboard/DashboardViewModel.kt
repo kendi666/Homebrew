@@ -2,6 +2,7 @@ package com.brewmaster.presentation.screen.dashboard
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.brewmaster.presentation.screen.brew.BeanBrewStart
 import com.brewmaster.domain.model.BrewCalculation
 import com.brewmaster.domain.model.BrewMode
 import com.brewmaster.domain.model.BrewSuggestion
@@ -122,6 +123,27 @@ class DashboardViewModel @Inject constructor(
                 pendingRecipe?.let(::applyRecipe)
             }
         }
+    }
+
+    /** Puts a bean-photo plan on the brew screen. Every field stays editable. */
+    fun applyBeanPlan(plan: BeanBrewStart) {
+        val technique = _uiState.value.techniques.find { it.id == plan.techniqueId } ?: return
+        suggestionTemps = null
+        _uiState.update {
+            it.copy(
+                selectedTechnique = technique,
+                ratio = formatDecimal(technique.defaultRatio),
+                grindSize = plan.grindSize,
+                grinderClicks = dialFor(it.selectedGrinder, plan.grindSize),
+                tempOverride = true,
+                customTempMin = plan.tempMin,
+                customTempMax = plan.tempMax,
+                editingRecipeId = 0,
+                editingBeanName = "",
+                editingNotes = ""
+            )
+        }
+        recalculate()
     }
 
     fun onBrewTempShift(delta: Int) {

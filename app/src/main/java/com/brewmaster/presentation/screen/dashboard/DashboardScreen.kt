@@ -73,15 +73,23 @@ fun DashboardScreen(
     onNavigateToJournal: () -> Unit = {},
     onNavigateToTroubleshoot: () -> Unit = {},
     onNavigateToGrindConvert: () -> Unit = {},
+    onNavigateToBeanPhoto: () -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
     val incomingRecipe by BrewSession.pendingRecipe.collectAsState()
+    val incomingBean by BrewSession.pendingBean.collectAsState()
 
     LaunchedEffect(incomingRecipe) {
         incomingRecipe?.let { recipe ->
             viewModel.loadRecipe(recipe)
             BrewSession.selectedRecipe = null
+        }
+    }
+    LaunchedEffect(incomingBean) {
+        incomingBean?.let { plan ->
+            viewModel.applyBeanPlan(plan)
+            BrewSession.selectedBeanPlan = null
         }
     }
 
@@ -154,6 +162,7 @@ fun DashboardScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            QuickActionChip(text = "Bean photo", onClick = onNavigateToBeanPhoto)
             QuickActionChip(text = "Brew Journal", onClick = onNavigateToJournal)
             QuickActionChip(text = "Troubleshoot", onClick = onNavigateToTroubleshoot)
             QuickActionChip(text = "Grind Convert", onClick = onNavigateToGrindConvert)

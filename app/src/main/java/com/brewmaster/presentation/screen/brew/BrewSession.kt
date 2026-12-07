@@ -1,10 +1,18 @@
 package com.brewmaster.presentation.screen.brew
 
 import com.brewmaster.domain.model.BrewCalculation
+import com.brewmaster.domain.model.GrindSize
 import com.brewmaster.domain.model.PersonalRecipe
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+
+data class BeanBrewStart(
+    val techniqueId: String,
+    val grindSize: GrindSize,
+    val tempMin: Int,
+    val tempMax: Int
+)
 
 object BrewSession {
     var currentCalculation: BrewCalculation? = null
@@ -16,4 +24,11 @@ object BrewSession {
     var selectedRecipe: PersonalRecipe?
         get() = _pendingRecipe.value
         set(value) { _pendingRecipe.value = value }
+
+    private val _pendingBean = MutableStateFlow<BeanBrewStart?>(null)
+    val pendingBean: StateFlow<BeanBrewStart?> = _pendingBean.asStateFlow()
+
+    var selectedBeanPlan: BeanBrewStart?
+        get() = _pendingBean.value
+        set(value) { _pendingBean.value = value }
 }
