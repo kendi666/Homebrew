@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Bean photo** — pick a photo, choose Espresso, Omni, or Filter, and the brew screen starts from that class. Espresso uses Kasuya 4:6 at 90–92°C. Omni uses Single Cup at 92–96°C. Filter uses Hoffmann at 94–97°C. A photo is not an Agtron reading. The classifier returns nothing until a server exists, and it does not keep an API key.
+- **Ez Brew** — photo, manual or espresso, grinder brand and model, then method and temperature. A light roast recommends manual. The grind is in that grinder's own steps or dial. Timemore Sculptor 078 uses about 25 µm of burr travel per step. Ready to Brew opens the brew screen with those choices still editable. If the API key is empty or the call fails, the on-device roast map is used and the screen says so. Settings has a field for a key the user types. No key is shipped in the app.
 - **Edit a saved recipe** — My Recipes opens the saved cup, and Edit loads it back onto the brew screen. Update revises that recipe instead of saving another copy.
 - **Ready countdown** — a new brew shows Be Ready and counts 3, 2, 1 with a beep before the clock starts. Those seconds are not part of the recipe.
 - **Save to journal from the coach** — rate the cup 1–5 after Drawdown done and it goes to the journal with the bean, technique, grind, temperature, taste note, grinder dial, and the actual brew time.

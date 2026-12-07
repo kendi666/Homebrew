@@ -73,7 +73,8 @@ fun DashboardScreen(
     onNavigateToJournal: () -> Unit = {},
     onNavigateToTroubleshoot: () -> Unit = {},
     onNavigateToGrindConvert: () -> Unit = {},
-    onNavigateToBeanPhoto: () -> Unit = {},
+    onNavigateToEzBrew: () -> Unit = {},
+    onNavigateToSettings: () -> Unit = {},
     viewModel: DashboardViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -162,7 +163,8 @@ fun DashboardScreen(
                 .padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            QuickActionChip(text = "Bean photo", onClick = onNavigateToBeanPhoto)
+            QuickActionChip(text = "Ez Brew", onClick = onNavigateToEzBrew)
+            QuickActionChip(text = "Settings", onClick = onNavigateToSettings)
             QuickActionChip(text = "Brew Journal", onClick = onNavigateToJournal)
             QuickActionChip(text = "Troubleshoot", onClick = onNavigateToTroubleshoot)
             QuickActionChip(text = "Grind Convert", onClick = onNavigateToGrindConvert)

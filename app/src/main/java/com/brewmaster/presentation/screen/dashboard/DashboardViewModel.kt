@@ -127,14 +127,20 @@ class DashboardViewModel @Inject constructor(
 
     /** Puts a bean-photo plan on the brew screen. Every field stays editable. */
     fun applyBeanPlan(plan: BeanBrewStart) {
-        val technique = _uiState.value.techniques.find { it.id == plan.techniqueId } ?: return
+        val state = _uiState.value
+        val technique = state.techniques.find { it.id == plan.techniqueId } ?: return
+        val grinder = plan.grinderId?.let { id -> state.grinders.find { it.id == id } } ?: state.selectedGrinder
+        val wanted = plan.dial?.trim().orEmpty()
+        val dial = wanted.takeIf { grinder?.filterDialLabels()?.contains(it) == true }
+            ?: dialFor(grinder, plan.grindSize)
         suggestionTemps = null
         _uiState.update {
             it.copy(
                 selectedTechnique = technique,
+                selectedGrinder = grinder,
                 ratio = formatDecimal(technique.defaultRatio),
                 grindSize = plan.grindSize,
-                grinderClicks = dialFor(it.selectedGrinder, plan.grindSize),
+                grinderClicks = dial,
                 tempOverride = true,
                 customTempMin = plan.tempMin,
                 customTempMax = plan.tempMax,

@@ -11,7 +11,9 @@ data class BeanBrewStart(
     val techniqueId: String,
     val grindSize: GrindSize,
     val tempMin: Int,
-    val tempMax: Int
+    val tempMax: Int,
+    val dial: String? = null,
+    val grinderId: String? = null
 )
 
 object BrewSession {

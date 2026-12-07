@@ -12,8 +12,9 @@ import com.brewmaster.presentation.screen.dashboard.DashboardScreen
 import com.brewmaster.presentation.screen.brew.BrewTimerScreen
 import com.brewmaster.presentation.screen.journal.BrewJournalScreen
 import com.brewmaster.presentation.screen.recipe.RecipeListScreen
-import com.brewmaster.presentation.screen.bean.BeanPhotoScreen
+import com.brewmaster.presentation.screen.bean.EzBrewScreen
 import com.brewmaster.presentation.screen.convert.GrindConvertScreen
+import com.brewmaster.presentation.screen.settings.SettingsScreen
 import com.brewmaster.presentation.screen.troubleshoot.TroubleshootScreen
 
 @Composable
@@ -42,8 +43,11 @@ fun BrewMasterNavGraph(navController: NavHostController) {
                 onNavigateToGrindConvert = {
                     entry.ifResumed { navController.navigate("grind_convert") }
                 },
-                onNavigateToBeanPhoto = {
-                    entry.ifResumed { navController.navigate("bean_photo") }
+                onNavigateToEzBrew = {
+                    entry.ifResumed { navController.navigate("ez_brew") }
+                },
+                onNavigateToSettings = {
+                    entry.ifResumed { navController.navigate("settings") }
                 }
             )
         }
@@ -78,15 +82,20 @@ fun BrewMasterNavGraph(navController: NavHostController) {
                 onNavigateBack = { entry.ifResumed { navController.popBackStack() } }
             )
         }
-        composable("bean_photo") { entry ->
-            BeanPhotoScreen(
+        composable("ez_brew") { entry ->
+            EzBrewScreen(
                 onNavigateBack = { entry.ifResumed { navController.popBackStack() } },
-                onUsePlan = { plan ->
+                onReady = { plan ->
                     entry.ifResumed {
                         BrewSession.selectedBeanPlan = plan
                         navController.popBackStack("dashboard", inclusive = false)
                     }
                 }
+            )
+        }
+        composable("settings") { entry ->
+            SettingsScreen(
+                onNavigateBack = { entry.ifResumed { navController.popBackStack() } }
             )
         }
         composable("grind_convert") { entry ->
