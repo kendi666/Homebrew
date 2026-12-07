@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and lower. The OpenAI key stays on this phone only. -->
+<full-backup-content>
+    <exclude domain="sharedpref" path="brew_ai_key.xml" />
+    <exclude domain="sharedpref" path="brew_settings.xml" />
+</full-backup-content>

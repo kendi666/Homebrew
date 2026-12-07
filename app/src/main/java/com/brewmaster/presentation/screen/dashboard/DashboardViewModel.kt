@@ -130,16 +130,24 @@ class DashboardViewModel @Inject constructor(
         val state = _uiState.value
         val technique = state.techniques.find { it.id == plan.techniqueId } ?: return
         val grinder = plan.grinderId?.let { id -> state.grinders.find { it.id == id } } ?: state.selectedGrinder
-        val wanted = plan.dial?.trim().orEmpty()
-        val dial = wanted.takeIf { grinder?.filterDialLabels()?.contains(it) == true }
-            ?: dialFor(grinder, plan.grindSize)
+        val wanted = plan.dial?.trim()?.replace(',', '.').orEmpty()
+        val accepted = wanted.takeIf { grinder?.filterDialLabels()?.contains(it) == true }
+        val dial = accepted ?: dialFor(grinder, plan.grindSize)
+        // The grind category follows the dial that was accepted, the same way the wheel does,
+        // so the calculation and the dial never disagree.
+        val acceptedDial = accepted?.toDoubleOrNull()
+        val grindSize = if (grinder != null && acceptedDial != null) {
+            grinder.grindSizeForDial(acceptedDial) ?: grinder.nearestGrindSize(grinder.dialToClicks(acceptedDial))
+        } else {
+            plan.grindSize
+        }
         suggestionTemps = null
         _uiState.update {
             it.copy(
                 selectedTechnique = technique,
                 selectedGrinder = grinder,
                 ratio = formatDecimal(technique.defaultRatio),
-                grindSize = plan.grindSize,
+                grindSize = grindSize,
                 grinderClicks = dial,
                 tempOverride = true,
                 customTempMin = plan.tempMin,

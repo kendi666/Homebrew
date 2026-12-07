@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Brew result and next-brew advice** — a journal entry takes the refractometer TDS and the weighed cup, and shows extraction (TDS × cup ÷ dose) with a verdict against 18–22 % extraction and 1.15–1.45 % strength. Grinder, setting, time, kettle temperature and taste can be corrected there (a grinder off the dial wheel, like Sculptor 078, is typed in). Next brew advice asks OpenAI for exactly one change (grind, ratio, temperature or pour) with why and what to expect, using up to three earlier entries of the same beans. With no key or a failed call, an on-device rule gives the change and the card says why (database v10).
 - **Ez Brew** — photo, manual or espresso, then a grinder picked from a list (including Guerrero GR 64 Pro and Timemore Sculptor 078, about 25 µm of burr travel per step). Choosing another grinder asks again and replaces the grind. The OpenAI reply must be that grinder's own steps or dial. A failed call shows the OpenAI status and message and does not keep the previous grinder's number. Then method and temperature. A light roast recommends manual. The grind is in that grinder's own steps or dial. Ready to Brew opens the brew screen with those choices still editable. An OpenAI key (sk-) sends the photo to OpenAI's vision chat API. A Cursor key (crsr_) cannot, and the screen says so. Any failed call shows the provider status and message, then the on-device roast map. No key is shipped in the app.
 - **Edit a saved recipe** — My Recipes opens the saved cup, and Edit loads it back onto the brew screen. Update revises that recipe instead of saving another copy.
 - **Ready countdown** — a new brew shows Be Ready and counts 3, 2, 1 with a beep before the clock starts. Those seconds are not part of the recipe.
@@ -67,6 +68,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Ez Brew grind reaches the brew screen** — the OpenAI grind is asked for in the brew-screen wheel's own unit and range (ZP6 in clicks, K-Pro and K-Ultra as a dial number), commas and words around the number are ignored, and a reply off by ten (85 clicks for an 8.5 dial) is moved onto the wheel. A number outside the grinder's range is rejected and the on-device suggestion is shown with the reason. Before, ZP6 and K-Pro answers were silently replaced on the brew screen.
+- **Ez Brew grind category** — Ready to Brew sets the grind size from the dial the advice gave, so the calculation and the dial agree.
+- **Ez Brew roast is read once** — the photo is sent once to read the roast; the grind request sends that roast (or the one the person picked) as text, so step 3 cannot contradict step 2 and the photo is not paid for twice. The roast can be changed on step 2 even when the photo was read.
+- **Ez Brew late replies** — going back, changing the photo, the roast, or Manual/Espresso cancels the request in flight, so an old reply no longer lands as advice for new choices. Coming back to step 3 asks again for the same grinder. The wizard survives a rotation.
+- **Ez Brew espresso** — espresso gives an espresso grind and temperature instead of a pour-over method with an espresso grind, and ends on its own summary because the brew screen runs manual methods only.
+- **Ez Brew grinders off the wheel** — Sculptor 078 and Guerrero numbers are no longer put on another grinder's dial wheel.
+- **Ez Brew OpenAI call** — asks for a JSON object (`response_format`), low-detail image, `temperature` 0.2 and `max_tokens`. A refusal, an empty reply, or a reply cut short is reported as such instead of "Could not reach OpenAI". One retry on 429 (not on quota) and 5xx.
+- **API key backups** — the key moves to its own preferences file, left out of cloud backup and device transfer.
 - **Recipe card temperature** — the temperature reads on the same line as the other facts, wrapping to the next line when it does not fit, instead of a vertical stack of letters.
 - **Brew temperature** — the preview temperature has − and + and that exact range is what gets brewed and saved. Changing technique, bean, or profile picks a new suggestion.
 - **Drawdown time limit** — every method now stops at its scheduled end, including the drawdown step, and shows "Time limit! silakan angkat dripper segera". The clock no longer runs five extra minutes.

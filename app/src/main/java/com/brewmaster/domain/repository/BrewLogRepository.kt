@@ -7,4 +7,6 @@ interface BrewLogRepository {
     fun getAllLogs(): Flow<List<BrewLog>>
     suspend fun saveLog(log: BrewLog): Long
     suspend fun deleteLog(id: Int)
+    suspend fun saveResult(log: BrewLog)
+    suspend fun saveAdvice(id: Int, advice: String?)
 }

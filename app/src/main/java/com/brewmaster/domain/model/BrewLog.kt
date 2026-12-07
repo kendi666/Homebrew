@@ -16,5 +16,23 @@ data class BrewLog(
     val grinderName: String? = null,
     val grinderSetting: String? = null,
     /** Clock time when Drawdown done was tapped. */
-    val brewTimeSec: Int? = null
-)
+    val brewTimeSec: Int? = null,
+    /** Refractometer reading of the finished cup, in %. */
+    val tds: Double? = null,
+    /** Weighed cup (the drink, not the water poured), in g. */
+    val beverageWeight: Double? = null,
+    /** The last next-brew suggestion for this log, as shown on the card. */
+    val nextBrewAdvice: String? = null
+) {
+    /** Water poured, in g. */
+    val waterWeight: Double get() = coffeeWeight * ratio
+
+    /** Extraction yield in %: TDS × drink weight ÷ dose. Null until TDS and the cup are recorded. */
+    val extractionPercent: Double?
+        get() {
+            val reading = tds ?: return null
+            val cup = beverageWeight ?: return null
+            if (coffeeWeight <= 0.0 || cup <= 0.0) return null
+            return reading * cup / coffeeWeight
+        }
+}

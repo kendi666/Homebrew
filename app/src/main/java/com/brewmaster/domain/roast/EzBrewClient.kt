@@ -1,14 +1,15 @@
 package com.brewmaster.domain.roast
 
-import android.util.Base64
+import com.brewmaster.domain.ai.OpenAiChat
 import com.brewmaster.domain.model.GrindSize
+import com.brewmaster.domain.model.Grinder
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.model.planFor
 import com.brewmaster.domain.usecase.GetGrindConversionProfilesUseCase
-import org.json.JSONArray
+import com.brewmaster.domain.usecase.GetGrindersUseCase
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 data class EzGrinderOption(
@@ -31,30 +32,47 @@ val EZ_GRINDERS = listOf(
     EzGrinderOption("MHW-3 Bomber Blade R3", "mhw3bomber_blade_r3")
 )
 
+/** What the photo says about the roast. */
+data class RoastRead(val roast: RoastClass, val readsLight: Boolean)
+
+data class RoastOutcome(
+    val read: RoastRead?,
+    /** Why the OpenAI call did not read the roast. Null when [read] is set. */
+    val error: String?
+)
+
 data class EzOutcome(
     val advice: EzBrewAdvice?,
-    /** Why the Cursor call did not produce advice. Null when [advice] came from Cursor. */
+    /** Why the OpenAI call did not produce advice. Null when [advice] came from OpenAI. */
     val error: String?
 )
 
 data class EzBrewAdvice(
     val roast: RoastClass,
     val readsLight: Boolean,
+    /** What the person reads, with the unit (e.g. "8.2 dial (82 clicks)"). */
     val grindSetting: String,
+    /**
+     * The number for the brew screen's dial wheel, already checked against that
+     * wheel's labels. Null for espresso and for grinders that are not on the wheel.
+     */
+    val dashboardDial: String?,
+    /** Empty for espresso: the brew screen only runs manual methods. */
     val methodId: String,
     val methodName: String,
     val tempMin: Int,
     val tempMax: Int,
+    val espresso: Boolean,
     /** True when the on-device map was used instead of the AI. */
     val fromDevice: Boolean
 )
 
 /**
- * An sk- key calls OpenAI vision. A crsr_ key cannot. Do not log the key.
+ * An sk- key calls OpenAI. A crsr_ key cannot. Do not log the key.
  */
 object EzBrewClient {
-    const val NO_VISION = "A Cursor API key cannot request a photo completion. Cursor's API runs coding agents, not a vision model that returns text."
-    private const val OPENAI = "https://api.openai.com/v1/chat/completions"
+    const val ESPRESSO_METHOD = "Espresso"
+
     private val METHODS = mapOf(
         "hoffmann" to "James Hoffmann",
         "kasuya_46" to "Kasuya 4:6",
@@ -71,100 +89,266 @@ object EzBrewClient {
         "bypass" to "Bypass"
     )
 
-    fun readRoast(apiKey: String, jpeg: ByteArray): EzOutcome {
+    // ---------------------------------------------------------------- roast
+
+    fun readRoast(apiKey: String, jpeg: ByteArray): RoastOutcome {
+        if (jpeg.isEmpty()) return RoastOutcome(null, "The photo could not be read.")
         val prompt = """
             Look at the coffee beans by color and surface only.
             Ignore every word, label, and printed roast name in the picture.
             Do not give an Agtron number.
             readsLight is true only when the beans look light.
             roast is espresso, omni, or filter.
-            Reply with JSON only: {"roast":"filter","readsLight":true}
+            Reply with a JSON object only: {"roast":"filter","readsLight":true}
         """.trimIndent()
-        val raw = vision(apiKey, jpeg, prompt)
-        val json = raw.json ?: return EzOutcome(null, raw.error ?: "The OpenAI call failed.")
+        val raw = OpenAiChat.request(apiKey, prompt, jpeg)
+        val json = raw.json ?: return RoastOutcome(null, raw.error ?: "The OpenAI call failed.")
         val roast = roastOf(json.optString("roast"))
-            ?: return EzOutcome(null, "OpenAI replied, but the roast class was missing.")
-        return EzOutcome(
-            EzBrewAdvice(
-                roast = roast,
-                readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
-                grindSetting = "",
-                methodId = "",
-                methodName = "",
-                tempMin = 0,
-                tempMax = 0,
-                fromDevice = false
-            ),
-            null
-        )
+            ?: return RoastOutcome(null, "OpenAI replied, but the roast class was missing.")
+        return RoastOutcome(RoastRead(roast, json.optBoolean("readsLight", roast == RoastClass.FILTER)), null)
     }
 
-    fun advise(apiKey: String, jpeg: ByteArray, manual: Boolean, grinder: String): EzOutcome {
-        val style = if (manual) "manual" else "espresso"
-        val prompt = """
-            Look at the coffee beans by color and surface only.
-            Ignore every word, label, and printed roast name in the picture.
-            Do not give an Agtron number.
-            Brew choice: $style.
-            Selected grinder: $grinder.
-            Recommend the best grind for this photo on that grinder only.
-            ${unitHint(grinder)}
-            grindSetting is the number in that unit. grindUnit is the unit word.
-            Do not reuse a number from another grinder.
-            If the beans read light, prefer a manual filter method.
+    // ---------------------------------------------------------------- advice
+
+    /**
+     * Grind, method and temperature for a roast that is already settled (from the
+     * photo or chosen by the person). Text only: the photo was read once already,
+     * so the roast cannot change between steps and the image is not paid for twice.
+     */
+    fun advise(
+        apiKey: String,
+        roast: RoastClass,
+        readsLight: Boolean,
+        manual: Boolean,
+        option: EzGrinderOption
+    ): EzOutcome {
+        val scale = scaleFor(option, manual)
+        val roastLine = buildString {
+            append("Roast class: ${roast.name.lowercase(Locale.US)}. This is settled; do not change it.")
+            if (readsLight) append(" The beans look light.")
+        }
+        val methodLines = if (manual) {
+            """
+            Brew choice: manual pour-over.
             methodId must be one of: ${METHODS.keys.joinToString(", ")}.
-            Reply with JSON only, no sample values:
-            {"roast":"","readsLight":false,"grindSetting":"","grindUnit":"","methodId":"","tempMin":0,"tempMax":0}
+            If the beans look light, prefer a method suited to light roasts.
+            tempMin and tempMax are whole °C kettle temperatures between 80 and 100.
+            """.trimIndent()
+        } else {
+            """
+            Brew choice: espresso.
+            methodId is "".
+            tempMin and tempMax are whole °C brew temperatures between 85 and 98.
+            """.trimIndent()
+        }
+        val prompt = """
+            You are a coffee brewing advisor.
+            $roastLine
+            $methodLines
+            Selected grinder: ${option.label}.
+            ${scale.hint}
+            grindSetting is one number only, no range and no words. grindUnit is the unit word.
+            Do not reuse a number from another grinder.
+            Reply with a JSON object only, no sample values:
+            {"grindSetting":"","grindUnit":"","methodId":"","tempMin":0,"tempMax":0}
         """.trimIndent()
-        val raw = vision(apiKey, jpeg, prompt)
+
+        val raw = OpenAiChat.request(apiKey, prompt)
         val json = raw.json ?: return EzOutcome(null, raw.error ?: "The OpenAI call failed.")
-        val roast = roastOf(json.optString("roast")) ?: RoastClass.OMNI
-        val methodId = json.optString("methodId").takeIf { it in METHODS } ?: planFor(roast).techniqueId
-        val unit = json.optString("grindUnit").trim()
-        val setting = json.optString("grindSetting").trim()
-        if (setting.isBlank()) {
-            return EzOutcome(null, "OpenAI replied without a grind setting for $grinder.")
+
+        val number = parseNumber(json.optString("grindSetting"))
+            ?: return EzOutcome(null, "OpenAI replied without a grind setting for ${option.label}.")
+        val grind = scale.fit(number)
+            ?: return EzOutcome(
+                null,
+                "OpenAI suggested ${trimNumber(number)} for ${option.label}, which is outside ${scale.rangeText}."
+            )
+
+        val plan = planFor(roast)
+        val methodId: String
+        val methodName: String
+        if (manual) {
+            methodId = json.optString("methodId").trim().takeIf { it in METHODS } ?: plan.techniqueId
+            methodName = METHODS[methodId] ?: plan.techniqueName
+        } else {
+            methodId = ""
+            methodName = ESPRESSO_METHOD
         }
-        val shown = listOf(setting, unit).filter { it.isNotBlank() }.joinToString(" ")
-        var min = json.optInt("tempMin", 0)
-        var max = json.optInt("tempMax", 0)
-        if (min !in 80..100 || max !in 80..100) {
-            min = planFor(roast).tempMin
-            max = planFor(roast).tempMax
-        }
-        if (min > max) min = max
+        val (tempMin, tempMax) = temps(json, roast, manual)
+
         return EzOutcome(
             EzBrewAdvice(
                 roast = roast,
-                readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
-                grindSetting = shown,
+                readsLight = readsLight,
+                grindSetting = grind.display,
+                dashboardDial = grind.wheelLabel,
                 methodId = methodId,
-                methodName = METHODS[methodId] ?: planFor(roast).techniqueName,
-                tempMin = min,
-                tempMax = max,
+                methodName = methodName,
+                tempMin = tempMin,
+                tempMax = tempMax,
+                espresso = !manual,
                 fromDevice = false
             ),
             null
         )
     }
 
-    fun fallback(roast: RoastClass, manual: Boolean, grinder: String): EzBrewAdvice {
+    fun fallback(roast: RoastClass, readsLight: Boolean, manual: Boolean, option: EzGrinderOption): EzBrewAdvice {
         val plan = planFor(roast)
         val grind = if (manual) plan.manualGrind else plan.espressoGrind
+        val dashboard = dashboardGrinder(option)
+        val wheel = if (manual && dashboard != null) wheelDialFor(dashboard, grind) else null
+        val shown = if (wheel != null && dashboard != null) {
+            displayFor(dashboard, wheel.toDouble())
+        } else {
+            fallbackDial(option.label, grind)
+        }
+        val (tempMin, tempMax) = if (manual) plan.tempMin to plan.tempMax else espressoTemps(roast)
         return EzBrewAdvice(
             roast = roast,
-            readsLight = roast == RoastClass.FILTER,
-            grindSetting = fallbackDial(grinder, grind),
-            methodId = plan.techniqueId,
-            methodName = plan.techniqueName,
-            tempMin = plan.tempMin,
-            tempMax = plan.tempMax,
+            readsLight = readsLight,
+            grindSetting = shown,
+            dashboardDial = wheel,
+            methodId = if (manual) plan.techniqueId else "",
+            methodName = if (manual) plan.techniqueName else ESPRESSO_METHOD,
+            tempMin = tempMin,
+            tempMax = tempMax,
+            espresso = !manual,
             fromDevice = true
         )
     }
 
+    /** Starting espresso temperatures per roast class. Darker roasts extract more easily. */
+    fun espressoTemps(roast: RoastClass): Pair<Int, Int> = when (roast) {
+        RoastClass.ESPRESSO -> 89 to 92
+        RoastClass.OMNI -> 91 to 93
+        RoastClass.FILTER -> 93 to 95
+    }
+
+    private fun temps(json: JSONObject, roast: RoastClass, manual: Boolean): Pair<Int, Int> {
+        val allowed = if (manual) 80..100 else 85..98
+        val first = json.optDouble("tempMin", Double.NaN)
+        val second = json.optDouble("tempMax", Double.NaN)
+        if (first.isNaN() || second.isNaN()) return defaultTemps(roast, manual)
+        val a = first.roundToInt()
+        val b = second.roundToInt()
+        if (a !in allowed || b !in allowed) return defaultTemps(roast, manual)
+        return minOf(a, b) to maxOf(a, b)
+    }
+
+    private fun defaultTemps(roast: RoastClass, manual: Boolean): Pair<Int, Int> =
+        if (manual) planFor(roast).tempMin to planFor(roast).tempMax else espressoTemps(roast)
+
+    // ---------------------------------------------------------------- grinder scales
+
+    private class FittedGrind(val display: String, val wheelLabel: String?)
+
+    private class Scale(
+        val hint: String,
+        val rangeText: String,
+        val fit: (Double) -> FittedGrind?
+    )
+
+    private fun dashboardGrinder(option: EzGrinderOption): Grinder? =
+        option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
+
+    /** The unit word for the number on the brew screen wheel. */
+    private fun wheelUnit(grinder: Grinder): String =
+        if (grinder.dialStep < 1.0) "dial" else grinder.unitLabel
+
+    private fun displayFor(grinder: Grinder, dial: Double): String {
+        val label = grinder.formatDial(dial)
+        return if (grinder.dialClickFactor != 1.0) {
+            "$label ${wheelUnit(grinder)} (${grinder.dialToClicks(dial)} ${grinder.unitLabel})"
+        } else {
+            "$label ${wheelUnit(grinder)}"
+        }
+    }
+
+    private fun scaleFor(option: EzGrinderOption, manual: Boolean): Scale {
+        val grinder = dashboardGrinder(option)
+        if (grinder != null) return wheelScale(grinder, manual)
+        val compact = option.label.lowercase(Locale.US).replace(" ", "")
+        return when {
+            compact.contains("sculptor") && compact.contains("078") -> freeScale(
+                hint = "Timemore Sculptor 078 moves the burrs about 25 µm per step. grindUnit is steps. " +
+                    "Choose the step from the roast and the brew choice.",
+                unit = "steps",
+                max = 80.0
+            )
+            compact.contains("guerrero") -> freeScale(
+                hint = "Guerrero GR 64 Pro uses its own dial number. grindUnit is dial.",
+                unit = "dial",
+                max = 100.0
+            )
+            else -> freeScale(
+                hint = "Use this grinder's own dial, clicks, or steps. grindUnit names that unit. Do not answer in microns.",
+                unit = "",
+                max = 200.0
+            )
+        }
+    }
+
+    /**
+     * A grinder that is on the brew screen. Manual answers must land on the
+     * pour-over wheel; espresso answers only need to be a real setting.
+     * A reply off by a factor of ten (85 clicks for an 8.5 dial, 4.2 for 42 clicks)
+     * is moved onto the wheel's scale instead of being thrown away.
+     */
+    private fun wheelScale(grinder: Grinder, manual: Boolean): Scale {
+        val unit = wheelUnit(grinder)
+        val step = grinder.dialStep.coerceAtLeast(0.05)
+        val filterMin = grinder.filterDialMin ?: grinder.filterDialLabels().firstOrNull()?.toDoubleOrNull() ?: 0.0
+        val filterMax = grinder.filterDialMax ?: grinder.filterDialLabels().lastOrNull()?.toDoubleOrNull()
+            ?: grinder.clicksToDial(grinder.maxUnits)
+        // Espresso is finer than the pour-over wheel, but some grinders overlap (K6), so only cap at its top.
+        val min = if (manual) filterMin else step
+        val max = filterMax
+        val stepText = trimNumber(step)
+        val clickNote = if (grinder.dialClickFactor != 1.0) {
+            " One dial number is ${trimNumber(grinder.dialClickFactor)} ${grinder.unitLabel}; answer the dial number, not ${grinder.unitLabel}."
+        } else {
+            " Count ${grinder.unitLabel} from zero (burrs closed)."
+        }
+        val hint = if (manual) {
+            "${grinder.name}: answer in $unit.$clickNote Pour-over settings on this grinder run " +
+                "${trimNumber(min)} to ${trimNumber(max)} in steps of $stepText. Pick a value in that range."
+        } else {
+            "${grinder.name}: answer an espresso setting in $unit.$clickNote It must be finer than the " +
+                "pour-over range (${trimNumber(filterMin)} to ${trimNumber(filterMax)}), in steps of $stepText."
+        }
+        val rangeText = "${trimNumber(min)}–${trimNumber(max)} $unit"
+        return Scale(hint, rangeText, fit@{ value ->
+            val hit = listOf(value, value * 10, value / 10)
+                .firstOrNull { it > 0.0 && it >= min - 1e-6 && it <= max + 1e-6 }
+                ?: return@fit null
+            val rounded = (hit / step).roundToInt() * step
+            val label = grinder.formatDial(rounded)
+            val wheel = if (manual) label.takeIf { it in grinder.filterDialLabels() } else null
+            if (manual && wheel == null) return@fit null
+            FittedGrind(displayFor(grinder, rounded), wheel)
+        })
+    }
+
+    private fun freeScale(hint: String, unit: String, max: Double): Scale {
+        val rangeText = "0–${trimNumber(max)} ${unit.ifBlank { "units" }}"
+        return Scale(hint, rangeText, fit@{ value ->
+            if (value <= 0.0 || value > max) null
+            else FittedGrind(listOf(trimNumber(value), unit).filter { it.isNotBlank() }.joinToString(" "), null)
+        })
+    }
+
+    /** Same dial the brew screen picks for [size]: the middle of its band, on the wheel. */
+    private fun wheelDialFor(grinder: Grinder, size: GrindSize): String? {
+        val band = grinder.dialBands.firstOrNull { it.size == size }
+        val dial = if (band != null) (band.from + band.to) / 2 else grinder.clicksToDial(grinder.unitsForMicrons(size.microns))
+        val step = grinder.dialStep.coerceAtLeast(0.05)
+        val label = grinder.formatDial((dial / step).roundToInt() * step)
+        return label.takeIf { it in grinder.filterDialLabels() }
+    }
+
     private fun fallbackDial(grinder: String, grind: GrindSize): String {
-        val compact = grinder.lowercase().replace(" ", "")
+        val compact = grinder.lowercase(Locale.US).replace(" ", "")
         if (compact.contains("sculptor") && compact.contains("078")) {
             val steps = (grind.microns / 25.0).roundToInt().coerceAtLeast(1)
             return "$steps steps"
@@ -180,115 +364,29 @@ object EzBrewClient {
 
     private fun score(brand: String, name: String, compact: String): Int {
         var score = 0
-        val brandKey = brand.lowercase().replace(" ", "")
+        val brandKey = brand.lowercase(Locale.US).replace(" ", "")
         if (brandKey.length > 2 && brandKey in compact) score += 2
-        name.lowercase().split(' ', '/', '-').forEach { part ->
+        name.lowercase(Locale.US).split(' ', '/', '-').forEach { part ->
             val key = part.replace(" ", "")
             if (key.length >= 3 && key in compact) score += 3
         }
         return score
     }
 
-    private fun unitHint(grinder: String): String = when {
-        grinder.contains("078") ->
-            "Timemore Sculptor 078 moves the burrs about 25 µm per step. grindUnit is steps. Choose the step from the beans and the brew choice."
-        grinder.contains("K-Ultra") ->
-            "1Zpresso K-Ultra uses a dial with one decimal. grindUnit is dial. Filter settings are usually between 6.5 and 10. Do not answer in steps."
-        grinder.contains("C40") ->
-            "Comandante C40 uses clicks. grindUnit is clicks."
-        grinder.contains("Guerrero") ->
-            "Guerrero GR 64 Pro uses its own dial number. grindUnit is dial."
-        grinder.contains("ZP6") ->
-            "1Zpresso ZP6 uses a dial with one decimal. grindUnit is dial."
-        grinder.contains("Encore") ->
-            "Baratza Encore uses steps. grindUnit is steps."
-        else ->
-            "Use this grinder's own dial, clicks, or steps. grindUnit names that unit. Do not answer in microns only."
+    /** First number in the text. "8,2", "about 24", "8.0-8.5" → 8.2, 24, 8.0. */
+    private fun parseNumber(text: String): Double? {
+        val match = Regex("""\d+(?:[.,]\d+)?""").find(text) ?: return null
+        return match.value.replace(',', '.').toDoubleOrNull()
     }
 
-    private fun roastOf(raw: String): RoastClass? = when (raw.trim().lowercase()) {
+    private fun trimNumber(value: Double): String =
+        if (abs(value - value.roundToInt()) < 1e-6) value.roundToInt().toString()
+        else String.format(Locale.US, "%.1f", value)
+
+    private fun roastOf(raw: String): RoastClass? = when (raw.trim().lowercase(Locale.US)) {
         "espresso" -> RoastClass.ESPRESSO
         "omni" -> RoastClass.OMNI
         "filter" -> RoastClass.FILTER
         else -> null
-    }
-
-    private data class Raw(val json: JSONObject?, val error: String?)
-
-    /** OpenAI vision. Only an sk- key is sent. The key is not logged. */
-    private fun vision(apiKey: String, jpeg: ByteArray, prompt: String): Raw {
-        if (apiKey.isBlank()) return Raw(null, "API key is empty.")
-        if (apiKey.startsWith("crsr_")) return Raw(null, NO_VISION)
-        if (!apiKey.startsWith("sk-")) {
-            return Raw(null, "This key is not an OpenAI key. A photo completion needs a key that starts with sk-.")
-        }
-        if (jpeg.isEmpty()) return Raw(null, "The photo could not be read.")
-        val image = Base64.encodeToString(jpeg, Base64.NO_WRAP)
-        val body = JSONObject()
-            .put("model", "gpt-4o-mini")
-            .put(
-                "messages",
-                JSONArray().put(
-                    JSONObject().put("role", "user").put(
-                        "content",
-                        JSONArray()
-                            .put(JSONObject().put("type", "text").put("text", prompt))
-                            .put(
-                                JSONObject().put("type", "image_url").put(
-                                    "image_url",
-                                    JSONObject().put("url", "data:image/jpeg;base64,$image")
-                                )
-                            )
-                    )
-                )
-            )
-        val connection = (URL(OPENAI).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 45_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("Authorization", "Bearer $apiKey")
-        }
-        return try {
-            connection.outputStream.use { it.write(body.toString().toByteArray()) }
-            val status = connection.responseCode
-            val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-            if (status !in 200..299) return Raw(null, openAiError(status, text, apiKey))
-            val content = JSONObject(text)
-                .getJSONArray("choices")
-                .getJSONObject(0)
-                .getJSONObject("message")
-                .getString("content")
-            val json = jsonObject(content)
-            if (json != null) Raw(json, null)
-            else Raw(null, "OpenAI replied, but it was not JSON. ${clip(content, apiKey)}")
-        } catch (error: Exception) {
-            Raw(null, "Could not reach OpenAI. ${error.javaClass.simpleName}")
-        } finally {
-            connection.disconnect()
-        }
-    }
-
-    private fun openAiError(status: Int, body: String, apiKey: String): String {
-        val message = runCatching {
-            JSONObject(body).optJSONObject("error")?.optString("message").orEmpty()
-        }.getOrDefault("")
-        val detail = clip(message.ifBlank { body }, apiKey)
-        return if (detail.isBlank()) "OpenAI API $status." else "OpenAI API $status: $detail"
-    }
-
-    private fun jsonObject(text: String): JSONObject? {
-        val trimmed = text.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        val start = trimmed.indexOf('{')
-        val end = trimmed.lastIndexOf('}')
-        if (start < 0 || end <= start) return null
-        return runCatching { JSONObject(trimmed.substring(start, end + 1)) }.getOrNull()
-    }
-
-    private fun clip(text: String, apiKey: String): String {
-        val hidden = if (apiKey.isBlank()) text else text.replace(apiKey, "[key]")
-        return hidden.replace('\n', ' ').trim().take(180)
     }
 }

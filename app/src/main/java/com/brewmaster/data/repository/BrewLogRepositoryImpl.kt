@@ -27,6 +27,23 @@ class BrewLogRepositoryImpl @Inject constructor(
         brewLogDao.deleteById(id)
     }
 
+    override suspend fun saveResult(log: BrewLog) {
+        brewLogDao.updateResult(
+            id = log.id,
+            tds = log.tds,
+            beverageWeight = log.beverageWeight,
+            grinderName = log.grinderName,
+            grinderSetting = log.grinderSetting,
+            brewTimeSec = log.brewTimeSec,
+            tempUsed = log.tempUsed,
+            notes = log.notes
+        )
+    }
+
+    override suspend fun saveAdvice(id: Int, advice: String?) {
+        brewLogDao.updateAdvice(id, advice)
+    }
+
     private fun BrewLogEntity.toDomain(): BrewLog {
         return BrewLog(
             id = id,
@@ -43,7 +60,10 @@ class BrewLogRepositoryImpl @Inject constructor(
             createdAt = createdAt,
             grinderName = grinderName,
             grinderSetting = grinderSetting,
-            brewTimeSec = brewTimeSec
+            brewTimeSec = brewTimeSec,
+            tds = tds,
+            beverageWeight = beverageWeight,
+            nextBrewAdvice = nextBrewAdvice
         )
     }
 
@@ -63,7 +83,10 @@ class BrewLogRepositoryImpl @Inject constructor(
             createdAt = createdAt,
             grinderName = grinderName,
             grinderSetting = grinderSetting,
-            brewTimeSec = brewTimeSec
+            brewTimeSec = brewTimeSec,
+            tds = tds,
+            beverageWeight = beverageWeight,
+            nextBrewAdvice = nextBrewAdvice
         )
     }
 }

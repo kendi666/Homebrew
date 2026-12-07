@@ -65,7 +65,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 .padding(16.dp)
         ) {
             Text(
-                text = "API key for Ez Brew. An OpenAI key (sk-) reads the photo. A Cursor key (crsr_) cannot. It stays on this phone.",
+                text = "API key for Ez Brew. An OpenAI key (sk-) reads the photo. A Cursor key (crsr_) cannot. It stays on this phone and is left out of backups.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )

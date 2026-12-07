@@ -1,8 +1,6 @@
 package com.brewmaster.presentation.screen.bean
 
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
@@ -10,7 +8,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -36,114 +33,38 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.brewmaster.data.AiKeyStore
+import androidx.hilt.navigation.compose.hiltViewModel
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.roast.EZ_GRINDERS
-import com.brewmaster.domain.roast.EzBrewAdvice
-import com.brewmaster.domain.roast.EzBrewClient
-import com.brewmaster.domain.roast.EzGrinderOption
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import java.io.ByteArrayOutputStream
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun EzBrewScreen(
     onNavigateBack: () -> Unit,
-    onReady: (BeanBrewStart) -> Unit
+    onReady: (BeanBrewStart) -> Unit,
+    viewModel: EzBrewViewModel = hiltViewModel()
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
-    var step by remember { mutableStateOf(1) }
-    var busy by remember { mutableStateOf(false) }
-    var photo by remember { mutableStateOf<Bitmap?>(null) }
-    var jpeg by remember { mutableStateOf<ByteArray?>(null) }
-    var readsLight by remember { mutableStateOf(false) }
-    var roastKnown by remember { mutableStateOf(false) }
-    var roast by remember { mutableStateOf(RoastClass.OMNI) }
-    var manual by remember { mutableStateOf(true) }
-    var grinder by remember { mutableStateOf<EzGrinderOption?>(null) }
-    var advice by remember { mutableStateOf<EzBrewAdvice?>(null) }
-    var adviceFor by remember { mutableStateOf("") }
-    var grindRequest by remember { mutableIntStateOf(0) }
-    var usedDevice by remember { mutableStateOf(false) }
-    var failureReason by remember { mutableStateOf("") }
-
+    val vm = viewModel
     val picker = rememberLauncherForActivityResult(PickVisualMedia()) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
-        val bitmap = decodePreview(context, uri) ?: return@rememberLauncherForActivityResult
-        photo = bitmap
-        jpeg = bitmapToJpeg(bitmap)
-        advice = null
-        roastKnown = false
-        usedDevice = false
+        if (uri != null) vm.onPhotoPicked(uri)
     }
 
-    fun grinderText() = grinder?.label.orEmpty()
-
-    fun loadGrind(option: EzGrinderOption) {
-        grinder = option
-        advice = null
-        adviceFor = ""
-        failureReason = ""
-        val generation = grindRequest + 1
-        grindRequest = generation
-        val bytes = jpeg
-        val key = AiKeyStore.read(context)
-        val name = option.label
-        busy = true
-        scope.launch {
-            val remote = if (bytes != null && key.isNotBlank()) {
-                withContext(Dispatchers.IO) { EzBrewClient.advise(key, bytes, manual, name) }
-            } else {
-                null
-            }
-            if (generation != grindRequest) return@launch
-            val answer = remote?.advice
-            if (answer != null) {
-                advice = answer
-                adviceFor = name
-                failureReason = ""
-                usedDevice = false
-            } else {
-                failureReason = when {
-                    key.isBlank() -> "API key is empty."
-                    remote?.error != null -> remote.error
-                    else -> "OpenAI replied without a grind setting for $name."
-                }
-                advice = EzBrewClient.fallback(roast, manual, name)
-                adviceFor = name
-                usedDevice = true
-            }
-            busy = false
-        }
-    }
-
-    val shownAdvice = advice?.takeIf { adviceFor == grinder?.label && adviceFor.isNotBlank() }
+    // The system back gesture walks the wizard back too, instead of leaving it.
+    BackHandler(enabled = vm.step > 1) { vm.back(onNavigateBack) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
             TopAppBar(
-                title = { Text("Ez Brew  $step/5", style = MaterialTheme.typography.titleLarge) },
+                title = { Text("Ez Brew  ${vm.step}/5", style = MaterialTheme.typography.titleLarge) },
                 navigationIcon = {
-                    IconButton(onClick = {
-                        if (step == 1) onNavigateBack() else step -= 1
-                    }) {
+                    IconButton(onClick = { vm.back(onNavigateBack) }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                     }
                 },
@@ -159,191 +80,188 @@ fun EzBrewScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            when (step) {
-                1 -> {
-                    Text("Photo of the beans", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Color and surface only. Printed roast names are ignored.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedButton(onClick = { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }) {
-                        Text(if (photo == null) "Choose photo" else "Choose another photo")
-                    }
-                    photo?.let {
-                        Card(shape = RoundedCornerShape(12.dp)) {
-                            Image(
-                                bitmap = it.asImageBitmap(),
-                                contentDescription = "Beans",
-                                modifier = Modifier.fillMaxWidth().height(220.dp),
-                                contentScale = ContentScale.Crop
-                            )
-                        }
-                    }
-                    NextButton(enabled = photo != null && !busy, label = "Next") {
-                        step = 2
-                        val bytes = jpeg
-                        val key = AiKeyStore.read(context)
-                        if (bytes == null) {
-                            usedDevice = true
-                            roastKnown = false
-                            failureReason = "The photo could not be read."
-                            return@NextButton
-                        }
-                        if (key.isBlank()) {
-                            usedDevice = true
-                            roastKnown = false
-                            failureReason = "API key is empty."
-                            return@NextButton
-                        }
-                        busy = true
-                        scope.launch {
-                            val read = withContext(Dispatchers.IO) { EzBrewClient.readRoast(key, bytes) }
-                            busy = false
-                            val answer = read.advice
-                            if (answer == null) {
-                                usedDevice = true
-                                roastKnown = false
-                                failureReason = read.error ?: "The Cursor call failed."
-                            } else {
-                                usedDevice = false
-                                failureReason = ""
-                                roastKnown = true
-                                roast = answer.roast
-                                readsLight = answer.readsLight
-                                if (answer.readsLight) manual = true
-                            }
-                        }
-                    }
-                }
-                2 -> {
-                    Text("How do you want to brew?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (busy) {
-                        CircularProgressIndicator()
-                    } else if (readsLight && roastKnown) {
-                        Text("This roast reads light. Manual is recommended.", color = MaterialTheme.colorScheme.primary)
-                    } else if (usedDevice) {
-                        Text(
-                            "Using the on-device suggestion. $failureReason Choose a roast class.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            RoastClass.entries.forEach { option ->
-                                FilterChip(
-                                    selected = roast == option,
-                                    onClick = { roast = option },
-                                    label = { Text(option.label) }
-                                )
-                            }
-                        }
-                    }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = manual, onClick = {
-                            manual = true
-                            advice = null
-                            adviceFor = ""
-                        }, label = { Text("Manual") })
-                        FilterChip(selected = !manual, onClick = {
-                            manual = false
-                            advice = null
-                            adviceFor = ""
-                        }, label = { Text("Espresso") })
-                    }
-                    NextButton(enabled = !busy, label = "Next") { step = 3 }
-                }
-                3 -> {
-                    Text("Grind size", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Choose a grinder. Timemore Sculptor 078 is about 25 µm of burr travel per step.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    EZ_GRINDERS.forEach { option ->
-                        FilterChip(
-                            selected = grinder == option,
-                            onClick = { if (!busy || grinder != option) loadGrind(option) },
-                            label = { Text(option.label) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    if (busy) {
-                        Text("Getting a grind for ${grinderText()}…")
-                        CircularProgressIndicator()
-                    }
-                    shownAdvice?.let { show ->
-                        if (show.fromDevice) {
-                            Text(
-                                "Using the on-device suggestion. $failureReason",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            "Grind for ${grinderText()}: ${show.grindSetting}",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold
-                        )
-                    }
-                    NextButton(enabled = shownAdvice != null && !busy, label = "Next") {
-                        step = 4
-                    }
-                }
-                4 -> {
-                    val show = advice
-                    Text("Method and temperature", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    if (show == null) {
-                        Text("Go back and get a grind setting first.")
-                    } else {
-                        if (show.fromDevice) {
-                            Text(
-                                "Using the on-device suggestion. $failureReason",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
-                            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text(show.methodName, fontWeight = FontWeight.SemiBold)
-                                Text("${show.tempMin}–${show.tempMax}°C")
-                                Text("Grind: ${show.grindSetting}")
-                            }
-                        }
-                        NextButton(enabled = true, label = "Next") { step = 5 }
-                    }
-                }
-                else -> {
-                    val show = advice
-                    Text("Ready to Brew?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        "Opens the brew screen with these choices. You can still change them.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (show != null) {
-                        Text("${show.methodName} · ${show.tempMin}–${show.tempMax}°C · ${show.grindSetting}")
-                        Button(
-                            onClick = {
-                                val plan = if (manual) show else show
-                                val grind = if (manual) {
-                                    com.brewmaster.domain.model.planFor(show.roast).manualGrind
-                                } else {
-                                    com.brewmaster.domain.model.planFor(show.roast).espressoGrind
-                                }
-                                onReady(
-                                    BeanBrewStart(
-                                        techniqueId = plan.methodId,
-                                        grindSize = grind,
-                                        tempMin = plan.tempMin,
-                                        tempMax = plan.tempMax,
-                                        dial = plan.grindSetting.substringBefore(" ").ifBlank { plan.grindSetting },
-                                        grinderId = grinder?.dashboardId
-                                    )
-                                )
-                            },
-                            modifier = Modifier.fillMaxWidth(),
-                            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                        ) {
-                            Text("Ready to Brew?", fontWeight = FontWeight.Bold)
-                        }
-                    }
-                }
+            when (vm.step) {
+                1 -> PhotoStep(vm) { picker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly)) }
+                2 -> BrewChoiceStep(vm)
+                3 -> GrindStep(vm)
+                4 -> MethodStep(vm)
+                else -> ReadyStep(vm, onNavigateBack, onReady)
             }
         }
+    }
+}
+
+@Composable
+private fun PhotoStep(vm: EzBrewViewModel, onPick: () -> Unit) {
+    Text("Photo of the beans", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text(
+        "Color and surface only. Printed roast names are ignored.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    OutlinedButton(onClick = onPick) {
+        Text(if (vm.photo == null) "Choose photo" else "Choose another photo")
+    }
+    vm.photo?.let {
+        Card(shape = RoundedCornerShape(12.dp)) {
+            Image(
+                bitmap = it.asImageBitmap(),
+                contentDescription = "Beans",
+                modifier = Modifier.fillMaxWidth().height(220.dp),
+                contentScale = ContentScale.Crop
+            )
+        }
+    }
+    NextButton(enabled = vm.photo != null && !vm.busy, label = "Next") { vm.nextFromPhoto() }
+}
+
+@Composable
+private fun BrewChoiceStep(vm: EzBrewViewModel) {
+    Text("How do you want to brew?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    when {
+        vm.readingRoast -> {
+            Text("Reading the roast from the photo…", color = MaterialTheme.colorScheme.onSurfaceVariant)
+            CircularProgressIndicator()
+        }
+        vm.roastFromPhoto && vm.readsLight ->
+            Text("This roast reads light. Manual is recommended.", color = MaterialTheme.colorScheme.primary)
+        vm.roastFromPhoto ->
+            Text("The photo reads as ${vm.roast.label}. Change it below if it looks wrong.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        vm.roastFailure.isNotBlank() ->
+            Text(
+                "Using the on-device suggestion. ${vm.roastFailure} Choose a roast class.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        else ->
+            Text("Choose a roast class.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+    if (!vm.readingRoast) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            RoastClass.entries.forEach { option ->
+                FilterChip(
+                    selected = vm.roast == option,
+                    onClick = { vm.chooseRoast(option) },
+                    label = { Text(option.label) }
+                )
+            }
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = vm.manual, onClick = { vm.chooseManual(true) }, label = { Text("Manual") })
+        FilterChip(selected = !vm.manual, onClick = { vm.chooseManual(false) }, label = { Text("Espresso") })
+    }
+    if (!vm.manual) {
+        Text(
+            "Espresso gives a grind and temperature. The brew screen runs manual methods only.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    NextButton(enabled = !vm.busy, label = "Next") { vm.nextFromBrewChoice() }
+}
+
+@Composable
+private fun GrindStep(vm: EzBrewViewModel) {
+    val grinderName = vm.grinder?.label.orEmpty()
+    Text("Grind size", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text(
+        "Choose a grinder. Timemore Sculptor 078 is about 25 µm of burr travel per step.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    EZ_GRINDERS.forEach { option ->
+        FilterChip(
+            selected = vm.grinder == option,
+            onClick = { vm.chooseGrinder(option) },
+            label = { Text(option.label) },
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+    if (vm.loadingGrind) {
+        Text("Getting a grind for $grinderName…")
+        CircularProgressIndicator()
+    }
+    vm.advice?.let { show ->
+        if (show.fromDevice) {
+            Text(
+                "Using the on-device suggestion. ${vm.adviceFailure}",
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Text(
+            "Grind for $grinderName: ${show.grindSetting}",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.SemiBold
+        )
+    }
+    NextButton(enabled = vm.advice != null && !vm.loadingGrind, label = "Next") { vm.nextFromGrind() }
+}
+
+@Composable
+private fun MethodStep(vm: EzBrewViewModel) {
+    val show = vm.advice
+    Text("Method and temperature", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    if (show == null) {
+        Text("Go back and get a grind setting first.")
+        return
+    }
+    if (show.fromDevice) {
+        Text(
+            "Using the on-device suggestion. ${vm.adviceFailure}",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp)
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(show.methodName, fontWeight = FontWeight.SemiBold)
+            Text("${show.tempMin}–${show.tempMax}°C")
+            Text("Grind: ${show.grindSetting}")
+        }
+    }
+    NextButton(enabled = true, label = "Next") { vm.nextFromMethod() }
+}
+
+@Composable
+private fun ReadyStep(
+    vm: EzBrewViewModel,
+    onNavigateBack: () -> Unit,
+    onReady: (BeanBrewStart) -> Unit
+) {
+    val show = vm.advice
+    if (show == null) {
+        Text("Go back and get a grind setting first.")
+        return
+    }
+    if (show.espresso) {
+        Text("Your espresso starting point", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text("${vm.grinder?.label.orEmpty()} · ${show.grindSetting} · ${show.tempMin}–${show.tempMax}°C")
+        Text(
+            "The brew screen runs manual methods only, so espresso ends here. Dial in from this grind by taste.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Button(onClick = onNavigateBack, modifier = Modifier.fillMaxWidth()) {
+            Text("Done", fontWeight = FontWeight.Bold)
+        }
+        return
+    }
+    Text("Ready to Brew?", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+    Text(
+        "Opens the brew screen with these choices. You can still change them.",
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Text("${show.methodName} · ${show.tempMin}–${show.tempMax}°C · ${show.grindSetting}")
+    if (vm.grinder?.dashboardId == null) {
+        Text(
+            "${vm.grinder?.label.orEmpty()} is not on the brew screen's dial wheel. Set ${show.grindSetting} on the grinder yourself.",
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Button(
+        onClick = { vm.startPlan()?.let(onReady) },
+        modifier = Modifier.fillMaxWidth(),
+        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+    ) {
+        Text("Ready to Brew?", fontWeight = FontWeight.Bold)
     }
 }
 
@@ -352,19 +270,4 @@ private fun NextButton(enabled: Boolean, label: String, onClick: () -> Unit) {
     Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
         Text(label, fontWeight = FontWeight.Bold)
     }
-}
-
-private fun bitmapToJpeg(bitmap: Bitmap): ByteArray {
-    val out = ByteArrayOutputStream()
-    bitmap.compress(Bitmap.CompressFormat.JPEG, 70, out)
-    return out.toByteArray()
-}
-
-private fun decodePreview(context: android.content.Context, uri: Uri): Bitmap? {
-    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-    var sample = 1
-    while (bounds.outWidth / sample > 1080 || bounds.outHeight / sample > 1080) sample *= 2
-    val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
-    return context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
 }

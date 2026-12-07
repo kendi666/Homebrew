@@ -55,6 +55,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.brewmaster.domain.coach.BrewResult
 import com.brewmaster.domain.model.BrewLog
 import com.brewmaster.domain.model.GrindSize
 import java.text.SimpleDateFormat
@@ -158,7 +159,11 @@ fun BrewJournalScreen(
                         BrewLogCard(
                             log = log,
                             techniqueLabel = state.techniqueNames[log.techniqueId] ?: log.techniqueId,
-                            onDelete = { viewModel.requestDeleteLog(log) }
+                            onDelete = { viewModel.requestDeleteLog(log) },
+                            onResult = { viewModel.openResult(log) },
+                            onAdvice = { viewModel.askNextBrew(log) },
+                            adviceLoading = log.id in state.adviceLoading,
+                            fallbackReason = state.adviceFallbackReason[log.id]
                         )
                     }
                     item { Spacer(modifier = Modifier.height(80.dp)) }
@@ -172,6 +177,14 @@ fun BrewJournalScreen(
             techniques = state.techniques.map { it.id to it.name },
             onDismiss = viewModel::dismissAddDialog,
             onSave = viewModel::saveLog
+        )
+    }
+
+    state.resultFor?.let { target ->
+        BrewResultDialog(
+            log = target,
+            onDismiss = viewModel::dismissResult,
+            onSave = viewModel::saveResult
         )
     }
 
@@ -205,7 +218,11 @@ fun BrewJournalScreen(
 private fun BrewLogCard(
     log: BrewLog,
     techniqueLabel: String,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onResult: () -> Unit,
+    onAdvice: () -> Unit,
+    adviceLoading: Boolean,
+    fallbackReason: String?
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -257,8 +274,257 @@ private fun BrewLogCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            ResultSection(log, onResult, onAdvice, adviceLoading, fallbackReason)
         }
     }
+}
+
+/** Refractometer result, the verdict, and the one change suggested for the next brew. */
+@Composable
+private fun ResultSection(
+    log: BrewLog,
+    onResult: () -> Unit,
+    onAdvice: () -> Unit,
+    adviceLoading: Boolean,
+    fallbackReason: String?
+) {
+    val ext = log.extractionPercent
+    val tds = log.tds
+    if (ext != null && tds != null) {
+        Spacer(modifier = Modifier.height(6.dp))
+        Text(
+            text = "TDS ${String.format(Locale.US, "%.2f", tds)} % · EXT ${BrewResult.one(ext)} % · cup ${BrewResult.one(log.beverageWeight ?: 0.0)} g",
+            style = MaterialTheme.typography.bodyMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        BrewResult.verdict(log)?.let { verdict ->
+            val inBox = ext in BrewResult.EXT_MIN..BrewResult.EXT_MAX && tds in BrewResult.TDS_MIN..BrewResult.TDS_MAX
+            Text(
+                text = verdict,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (inBox) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+            )
+        }
+    }
+    log.nextBrewAdvice?.takeIf { it.isNotBlank() }?.let { advice ->
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(8.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(10.dp)) {
+                Text(
+                    text = "Next brew",
+                    style = MaterialTheme.typography.labelMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.primary
+                )
+                Text(
+                    text = advice,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (fallbackReason != null && advice.startsWith("On-device")) {
+                    Text(
+                        text = fallbackReason,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = onResult) {
+            Text(if (tds == null) "Add TDS result" else "Edit result")
+        }
+        if (ext != null) {
+            if (adviceLoading) {
+                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                Spacer(Modifier.width(8.dp))
+                Text("Asking…", style = MaterialTheme.typography.labelMedium)
+            } else {
+                TextButton(onClick = onAdvice) {
+                    Text(if (log.nextBrewAdvice.isNullOrBlank()) "Next brew advice" else "Ask again")
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Enter the refractometer reading and the weighed cup. Grinder, setting, time and
+ * temperature are prefilled from the log and can be corrected (a grinder that is
+ * not on the brew screen's wheel, such as Sculptor 078, is typed here).
+ */
+@Composable
+private fun BrewResultDialog(
+    log: BrewLog,
+    onDismiss: () -> Unit,
+    onSave: (
+        log: BrewLog,
+        tds: Double,
+        beverageWeight: Double,
+        tempUsed: Int?,
+        grinderName: String?,
+        grinderSetting: String?,
+        brewTimeSec: Int?,
+        notes: String?
+    ) -> Unit
+) {
+    val estimate = BrewResult.estimatedBeverage(log)
+    var tdsText by remember(log.id) { mutableStateOf(log.tds?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()) }
+    var cupText by remember(log.id) { mutableStateOf(log.beverageWeight?.let { BrewResult.one(it) }.orEmpty()) }
+    var tempText by remember(log.id) { mutableStateOf(log.tempUsed?.toString().orEmpty()) }
+    var grinderText by remember(log.id) { mutableStateOf(log.grinderName.orEmpty()) }
+    var settingText by remember(log.id) { mutableStateOf(log.grinderSetting.orEmpty()) }
+    var timeText by remember(log.id) {
+        mutableStateOf(log.brewTimeSec?.let { String.format(Locale.US, "%d:%02d", it / 60, it % 60) }.orEmpty())
+    }
+    var notesText by remember(log.id) { mutableStateOf(log.notes.orEmpty()) }
+
+    val tds = parseDecimal(tdsText)?.takeIf { it in 0.3..20.0 }
+    val cup = parseDecimal(cupText)?.takeIf { it > 0.0 && it <= log.waterWeight + 1000.0 }
+    val ext = if (tds != null && cup != null && log.coffeeWeight > 0) tds * cup / log.coffeeWeight else null
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = "Brew result") },
+        text = {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
+                Text(
+                    text = "${BrewResult.one(log.coffeeWeight)} g coffee · ${log.waterWeight.toInt()} g water",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = tdsText,
+                        onValueChange = { tdsText = it },
+                        label = { Text("TDS %") },
+                        singleLine = true,
+                        isError = tdsText.isNotBlank() && tds == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = cupText,
+                        onValueChange = { cupText = it },
+                        label = { Text("Cup (g)") },
+                        singleLine = true,
+                        isError = cupText.isNotBlank() && cup == null,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Text(
+                    text = "Weigh the drink, not the water poured" +
+                        (if (log.isIce) ", ice included" else "") +
+                        ". Not weighed? About ${estimate.toInt()} g.",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                if (cupText.isBlank()) {
+                    TextButton(onClick = { cupText = BrewResult.one(estimate) }) {
+                        Text("Use the estimate")
+                    }
+                }
+                ext?.let { value ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "Extraction ${BrewResult.one(value)} %",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = timeText,
+                        onValueChange = { timeText = it },
+                        label = { Text("Time m:ss") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = tempText,
+                        onValueChange = { tempText = it },
+                        label = { Text("Kettle °C") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = grinderText,
+                    onValueChange = { grinderText = it },
+                    label = { Text("Grinder") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = settingText,
+                    onValueChange = { settingText = it },
+                    label = { Text("Grinder setting (e.g. 25 steps)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = notesText,
+                    onValueChange = { notesText = it },
+                    label = { Text("Taste (e.g. bitter finish)") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = tds != null && cup != null,
+                onClick = {
+                    if (tds != null && cup != null) {
+                        onSave(
+                            log,
+                            tds,
+                            cup,
+                            tempText.trim().toIntOrNull()?.takeIf { it in 60..100 } ?: log.tempUsed,
+                            grinderText,
+                            settingText,
+                            parseTime(timeText) ?: log.brewTimeSec,
+                            notesText
+                        )
+                    }
+                }
+            ) {
+                Text(text = "Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(text = "Cancel") }
+        }
+    )
+}
+
+private fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+
+/** "3:30" or "210" (seconds) → 210. */
+private fun parseTime(text: String): Int? {
+    val trimmed = text.trim()
+    if (trimmed.isEmpty()) return null
+    val parts = trimmed.split(':', '.')
+    val total = if (parts.size == 2) {
+        val minutes = parts[0].toIntOrNull() ?: return null
+        val seconds = parts[1].toIntOrNull()?.takeIf { it in 0..59 } ?: return null
+        minutes * 60 + seconds
+    } else {
+        trimmed.toIntOrNull()
+    }
+    return total?.takeIf { it in 1..3600 }
 }
 
 @Composable

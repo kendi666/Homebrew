@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
         CoffeeBeanEntity::class,
         BrewLogEntity::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class BrewMasterDatabase : RoomDatabase() {
@@ -153,6 +153,15 @@ abstract class BrewMasterDatabase : RoomDatabase() {
                 db.execSQL("ALTER TABLE brew_logs ADD COLUMN grinder_name TEXT")
                 db.execSQL("ALTER TABLE brew_logs ADD COLUMN grinder_setting TEXT")
                 db.execSQL("ALTER TABLE brew_logs ADD COLUMN brew_time_sec INTEGER")
+            }
+        }
+
+        /** Refractometer result and the AI's next-brew suggestion on each journal entry. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE brew_logs ADD COLUMN tds REAL")
+                db.execSQL("ALTER TABLE brew_logs ADD COLUMN beverage_weight REAL")
+                db.execSQL("ALTER TABLE brew_logs ADD COLUMN next_brew_advice TEXT")
             }
         }
 
