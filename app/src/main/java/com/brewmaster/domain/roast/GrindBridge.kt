@@ -11,7 +11,7 @@ import kotlin.math.roundToInt
 
 /** A grind on one grinder, worked out from the reference grind. */
 data class EzGrind(
-    /** What the person sets, with the unit ("6.7 dial (67 clicks)", "29 steps"). */
+    /** What the person sets, with the unit ("6.7 dial (67 clicks)", "9.5 dial"). */
     val display: String,
     /** The label for the brew screen's pour-over wheel. Null for espresso, off-wheel grinders, or a value off the wheel. */
     val wheelLabel: String?,
@@ -28,12 +28,11 @@ data class EzGrind(
  * Grind Convert because they use the same bridge (C40: 30 per click).
  *
  * Order: a Grind Convert profile when the grinder has one; otherwise the brew
- * screen's own burr-travel model; Sculptor 078 at about 25 µm per step.
+ * screen's own burr-travel model. Sculptor 078 uses Timemore's own dial chart.
  */
 object GrindBridge {
     const val REFERENCE = "Comandante C40 MK4"
     private const val C40_PER_CLICK = 30.0
-    private const val SCULPTOR_078_PER_STEP = 25.0
 
     /** Brew-screen grinder id → Grind Convert profile id. K-Pro has no profile; it reads close to K-Ultra. */
     private val PROFILE_FOR = mapOf(
@@ -53,18 +52,12 @@ object GrindBridge {
         val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
         val compact = option.label.lowercase(Locale.US).replace(" ", "")
 
-        if (compact.contains("sculptor") && compact.contains("078")) {
-            val steps = (bridge / SCULPTOR_078_PER_STEP).roundToInt().coerceAtLeast(1)
-            return EzGrind(
-                display = "$steps steps",
-                wheelLabel = null,
-                grindSize = reference,
-                note = "About ${SCULPTOR_078_PER_STEP.roundToInt()} µm per step, so treat it as a starting point."
-            )
-        }
-
         val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
-            ?: if (compact.contains("guerrero")) "guerrero_gr64" else null
+            ?: when {
+                compact.contains("sculptor") && compact.contains("078") -> "timemore_sculptor_078"
+                compact.contains("guerrero") -> "guerrero_gr64"
+                else -> null
+            }
         val profile = profileId?.let { id -> GetGrindConversionProfilesUseCase().invoke().find { it.id == id } }
         if (profile != null) {
             val raw = (bridge - profile.intercept) / profile.slope

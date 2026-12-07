@@ -13,6 +13,9 @@ import javax.inject.Inject
  *   C40      = 30 * clicks          →  28 clicks = 840
  *   ZP6      = pour-over center 4.3 → 900, French press center 5.5 → 1000
  *   Guerrero = (M − 150) / 11       →  M = 11 * D_G + 150
+ *   Sculptor 078 = Timemore's chart →  M = 50 * D + 370 (dial 0 ≈ 370 µm, 18 ≈ 1270 µm).
+ *     Read as M: C40 at 30 per click then puts dial 0 near 12 clicks and dial 18 near 42,
+ *     the ends of the Comandante's own filter range.
  *
  * C3 / C5 / JX-S share the same M (intercept 50) with typical brew-window fits.
  * K-Ultra 20 µm/click and ZP6 22 µm/click are burr travel, not this M.
@@ -82,6 +85,19 @@ class GetGrindConversionProfilesUseCase @Inject constructor() {
                 dialMax = 90.0,
                 dialStep = 1.0,
                 note = "M = 11×dial + 150; espresso start ~18",
+                calibrated = true
+            ),
+            GrindConversionProfile(
+                id = "timemore_sculptor_078",
+                name = "Sculptor 078",
+                brand = "Timemore",
+                slope = 50.0,
+                intercept = 370.0,
+                dialMin = 0.0,
+                dialMax = 18.0,
+                dialStep = 0.5,
+                unitLabel = "dial",
+                note = "Timemore 078 chart: V60 ~0.5–6.5, pour-over ~1–11, French press ~6.5–18",
                 calibrated = true
             ),
             GrindConversionProfile(

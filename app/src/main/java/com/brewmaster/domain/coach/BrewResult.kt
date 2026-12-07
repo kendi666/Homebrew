@@ -52,9 +52,14 @@ object BrewResult {
         val grind = log.grinderSetting?.takeIf { it.isNotBlank() }
             ?.let { "${log.grinderName?.let { name -> "$name " }.orEmpty()}$it" }
             ?: "the grinder"
-        // "8.2" on a K-Ultra moves by tenths; "25 steps" or "24" clicks move by whole numbers.
+        // "8.2" on a K-Ultra moves by tenths, the Sculptor 078 by half marks; "24" clicks or Encore steps by whole numbers.
         val dialSetting = log.grinderSetting?.trim()?.let { Regex("""^\d+[.,]\d""").containsMatchIn(it) } == true
-        val amount = if (dialSetting) "0.2–0.3 on the dial" else "2–3 steps/clicks"
+        val halfMarks = log.grinderName.orEmpty().contains("sculptor", ignoreCase = true)
+        val amount = when {
+            halfMarks -> "0.5–1 on the dial"
+            dialSetting -> "0.2–0.3 on the dial"
+            else -> "2–3 steps/clicks"
+        }
 
         return when {
             ext > EXT_MAX || (bitter && ext >= 20.0) -> listOf(

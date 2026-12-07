@@ -58,7 +58,7 @@ object BrewFeedbackClient {
 
             Write "why" and "expect" in the same language as the taste note (English if there is none), one short sentence each.
             change is one of: grind, ratio, temperature, pour, none.
-            from and to are short values with units, e.g. "25 steps" → "27 steps", "1:15" → "1:16", "93 °C" → "91 °C".
+            from and to are short values with units, e.g. "24 clicks" → "26 clicks", "7.0 dial" → "7.5 dial", "1:15" → "1:16", "93 °C" → "91 °C".
             Reply with a JSON object only:
             {"change":"","from":"","to":"","why":"","expect":""}
         """.trimIndent()
