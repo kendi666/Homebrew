@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **Ez Brew** — photo, manual or espresso, grinder brand and model, then method and temperature. A light roast recommends manual. The grind is in that grinder's own steps or dial. Timemore Sculptor 078 uses about 25 µm of burr travel per step. Ready to Brew opens the brew screen with those choices still editable. If the API key is empty or the call fails, the on-device roast map is used and the screen says so. Settings has a field for a key the user types. No key is shipped in the app.
+- **Ez Brew** — photo, manual or espresso, then a grinder picked from a list (including Guerrero GR 64 Pro and Timemore Sculptor 078, about 25 µm of burr travel per step), then method and temperature. A light roast recommends manual. The grind is in that grinder's own steps or dial. Ready to Brew opens the brew screen with those choices still editable. If the API key is empty or the call fails, the on-device roast map is used and the screen says so. Settings has a field for a key the user types. No key is shipped in the app.
 - **Edit a saved recipe** — My Recipes opens the saved cup, and Edit loads it back onto the brew screen. Update revises that recipe instead of saving another copy.
 - **Ready countdown** — a new brew shows Be Ready and counts 3, 2, 1 with a beep before the clock starts. Those seconds are not part of the recipe.
 - **Save to journal from the coach** — rate the cup 1–5 after Drawdown done and it goes to the journal with the bean, technique, grind, temperature, taste note, grinder dial, and the actual brew time.

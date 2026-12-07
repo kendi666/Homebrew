@@ -11,6 +11,26 @@ import java.net.HttpURLConnection
 import java.net.URL
 import kotlin.math.roundToInt
 
+data class EzGrinderOption(
+    val label: String,
+    /** Id on the brew screen wheel, when this grinder is one of those. */
+    val dashboardId: String? = null
+)
+
+val EZ_GRINDERS = listOf(
+    EzGrinderOption("1Zpresso K-Ultra", "1zpresso_k_ultra"),
+    EzGrinderOption("1Zpresso K-Pro / K-Max / K-Plus", "1zpresso_k_pro_max_plus"),
+    EzGrinderOption("1Zpresso X-Ultra", "1zpresso_x_ultra"),
+    EzGrinderOption("1Zpresso ZP6", "1zpresso_zp6"),
+    EzGrinderOption("Comandante C40 MK4", "comandante_c40_mk4"),
+    EzGrinderOption("Timemore C3", "timemore_c3"),
+    EzGrinderOption("Timemore Sculptor 078"),
+    EzGrinderOption("Baratza Encore", "baratza_encore"),
+    EzGrinderOption("Kingrinder K6", "kingrinder_k6"),
+    EzGrinderOption("Guerrero GR 64 Pro"),
+    EzGrinderOption("MHW-3 Bomber Blade R3", "mhw3bomber_blade_r3")
+)
+
 data class EzBrewAdvice(
     val roast: RoastClass,
     val readsLight: Boolean,
@@ -122,21 +142,6 @@ object EzBrewClient {
             tempMax = plan.tempMax,
             fromDevice = true
         )
-    }
-
-    fun matchDashboardGrinder(text: String): String? {
-        val t = text.lowercase()
-        return when {
-            "k-ultra" in t || "k ultra" in t || "kultra" in t -> "1zpresso_k_ultra"
-            "zp6" in t -> "1zpresso_zp6"
-            "c40" in t || "comandante" in t -> "comandante_c40_mk4"
-            "c3" in t || "chestnut" in t -> "timemore_c3"
-            "encore" in t -> "baratza_encore"
-            "kingrinder" in t || "k6" in t -> "kingrinder_k6"
-            "k-pro" in t || "k-max" in t || "k-plus" in t || "k pro" in t -> "1zpresso_k_pro_max_plus"
-            "x-ultra" in t || "x ultra" in t -> "1zpresso_x_ultra"
-            else -> null
-        }
     }
 
     private fun fallbackDial(grinder: String, grind: GrindSize): String {

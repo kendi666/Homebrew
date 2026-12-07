@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -50,8 +49,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.brewmaster.data.AiKeyStore
 import com.brewmaster.domain.model.RoastClass
+import com.brewmaster.domain.roast.EZ_GRINDERS
 import com.brewmaster.domain.roast.EzBrewAdvice
 import com.brewmaster.domain.roast.EzBrewClient
+import com.brewmaster.domain.roast.EzGrinderOption
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -74,8 +75,7 @@ fun EzBrewScreen(
     var roastKnown by remember { mutableStateOf(false) }
     var roast by remember { mutableStateOf(RoastClass.OMNI) }
     var manual by remember { mutableStateOf(true) }
-    var brand by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }
+    var grinder by remember { mutableStateOf<EzGrinderOption?>(null) }
     var advice by remember { mutableStateOf<EzBrewAdvice?>(null) }
     var usedDevice by remember { mutableStateOf(false) }
 
@@ -89,7 +89,7 @@ fun EzBrewScreen(
         usedDevice = false
     }
 
-    fun grinderText() = listOf(brand.trim(), model.trim()).filter { it.isNotEmpty() }.joinToString(" ")
+    fun grinderText() = grinder?.label.orEmpty()
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -191,11 +191,20 @@ fun EzBrewScreen(
                 3 -> {
                     Text("Grind size", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "Grinder brand and model. For example Guerrero GR 64 Pro, or Timemore Sculptor 078 (about 25 µm of burr travel per step).",
+                        "Choose a grinder. Timemore Sculptor 078 is about 25 µm of burr travel per step.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    OutlinedTextField(value = brand, onValueChange = { brand = it; advice = null }, label = { Text("Brand") }, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(value = model, onValueChange = { model = it; advice = null }, label = { Text("Model") }, modifier = Modifier.fillMaxWidth())
+                    EZ_GRINDERS.forEach { option ->
+                        FilterChip(
+                            selected = grinder == option,
+                            onClick = {
+                                grinder = option
+                                advice = null
+                            },
+                            label = { Text(option.label) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                     advice?.let { show ->
                         if (show.fromDevice) {
                             Text(
@@ -270,7 +279,7 @@ fun EzBrewScreen(
                                         tempMin = plan.tempMin,
                                         tempMax = plan.tempMax,
                                         dial = plan.grindSetting.substringBefore(" ").ifBlank { plan.grindSetting },
-                                        grinderId = EzBrewClient.matchDashboardGrinder(grinderText())
+                                        grinderId = grinder?.dashboardId
                                     )
                                 )
                             },
