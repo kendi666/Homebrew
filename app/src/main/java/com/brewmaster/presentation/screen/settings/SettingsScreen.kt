@@ -65,7 +65,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 .padding(16.dp)
         ) {
             Text(
-                text = "Cursor API key for Ez Brew. It stays on this phone and is not built into the app.",
+                text = "Cursor API key. It stays on this phone. Cursor does not offer a photo completion for this key, so Ez Brew uses the on-device suggestion.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
