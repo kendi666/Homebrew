@@ -180,7 +180,8 @@ fun BrewTimerScreen(
                             clock.elapsedSeconds,
                             clock.isRunning,
                             clock.sessionActive,
-                            clock.autoPaused
+                            clock.autoPaused,
+                            clock.timeLimit
                         )
                     }
                 }
@@ -194,6 +195,12 @@ fun BrewTimerScreen(
             Context.BIND_AUTO_CREATE
         )
         onDispose { context.unbindService(connection) }
+    }
+
+    LaunchedEffect(uiState.timeLimit) {
+        if (uiState.timeLimit && viewModel.uiState.value.usesService) {
+            sendTimerAction(context, BrewTimerService.ACTION_STOP)
+        }
     }
 
     val leaveBrew = {
@@ -314,7 +321,7 @@ fun BrewTimerScreen(
                     currentStepName = step?.name ?: "",
                     footer = when {
                         uiState.isFinished -> "done ${formatClock(uiState.elapsedSeconds)}"
-                        uiState.autoPaused -> "paused ${BrewTimerService.OVERRUN_LIMIT_SEC / 60} min past target"
+                        uiState.timeLimit -> BrewTimerService.TIME_LIMIT_MESSAGE
                         uiState.elapsedSeconds >= calculation.totalBrewTimeSec -> "past target"
                         nextStep != null -> "next: ${nextStep.name} at ${formatClock(step?.endTimeSec ?: 0)}"
                         else -> "until ${formatClock(calculation.totalBrewTimeSec)}"
@@ -398,6 +405,7 @@ fun BrewTimerScreen(
         ) {
             StopAlertOverlay(
                 totalVolume = calculation?.totalVolume ?: 0.0,
+                timeLimit = uiState.timeLimit,
                 onDismiss = viewModel::dismissStopAlert
             )
         }

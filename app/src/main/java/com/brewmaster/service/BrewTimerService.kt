@@ -34,8 +34,10 @@ data class ServiceTimerState(
     val isRunning: Boolean = false,
     /** False until START, so a bind does not look like a paused brew. */
     val sessionActive: Boolean = false,
-    /** True when the clock paused itself [BrewTimerService.OVERRUN_LIMIT_SEC] after the target. */
-    val autoPaused: Boolean = false
+    /** True when the clock paused itself because drawdown was never tapped. */
+    val autoPaused: Boolean = false,
+    /** True when the scheduled drawdown end was reached and the clock stopped. */
+    val timeLimit: Boolean = false
 )
 
 /**
@@ -121,10 +123,12 @@ class BrewTimerService : Service() {
             currentStepName = stepNames.getOrNull(index).orEmpty(),
             isRunning = running,
             sessionActive = true,
-            autoPaused = _timerState.value.autoPaused && !running
+            autoPaused = _timerState.value.autoPaused && !running,
+            timeLimit = _timerState.value.timeLimit
         )
         updateNotification()
-        if (running && targetSec > 0 && seconds >= targetSec + OVERRUN_LIMIT_SEC) {
+        if (running && targetSec > 0 && seconds >= targetSec) {
+            _timerState.value = _timerState.value.copy(timeLimit = true)
             pause(auto = true)
         }
     }
@@ -161,7 +165,7 @@ class BrewTimerService : Service() {
         if (running || !_timerState.value.sessionActive) return
         running = true
         segmentStartElapsed = SystemClock.elapsedRealtime()
-        _timerState.value = _timerState.value.copy(autoPaused = false)
+        _timerState.value = _timerState.value.copy(autoPaused = false, timeLimit = false)
         startTimerLoop()
     }
 
@@ -171,7 +175,7 @@ class BrewTimerService : Service() {
         running = false
         targetAlerted = false
         lastStepIndex = stepIndexAt(0)
-        _timerState.value = _timerState.value.copy(autoPaused = false)
+        _timerState.value = _timerState.value.copy(autoPaused = false, timeLimit = false)
         publish()
     }
 
@@ -180,7 +184,10 @@ class BrewTimerService : Service() {
         val target = seconds.coerceAtLeast(0)
         accumulatedMs = target * 1000L
         if (running) segmentStartElapsed = SystemClock.elapsedRealtime()
-        if (target < targetSec) targetAlerted = false
+        if (target < targetSec) {
+            targetAlerted = false
+            _timerState.value = _timerState.value.copy(timeLimit = false)
+        }
         // A manual jump should not buzz like an automatic step change.
         lastStepIndex = stepIndexAt(target)
         publish()
@@ -257,7 +264,8 @@ class BrewTimerService : Service() {
         val timeText = "%02d:%02d".format(state.elapsedSeconds / 60, state.elapsedSeconds % 60)
         val pastTarget = targetSec > 0 && state.elapsedSeconds >= targetSec
         val text = when {
-            state.autoPaused -> "Paused ${OVERRUN_LIMIT_SEC / 60} min after target | $timeText"
+            state.timeLimit -> TIME_LIMIT_MESSAGE
+            state.autoPaused -> "Paused | $timeText"
             !state.isRunning -> "Paused: ${state.currentStepName} | $timeText"
             pastTarget -> "Past target, tap Drawdown done | $timeText"
             else -> "Step: ${state.currentStepName} | $timeText"
@@ -309,8 +317,7 @@ class BrewTimerService : Service() {
         const val TONE_VOLUME = 80
         const val TONE_MS = 250
 
-        /** The clock pauses itself this long after the target if drawdown is never tapped. */
-        const val OVERRUN_LIMIT_SEC = 300
+        const val TIME_LIMIT_MESSAGE = "Time limit! silakan angkat dripper segera"
 
         val STEP_PATTERN = longArrayOf(0, 150, 50, 150)
         val TARGET_PATTERN = longArrayOf(0, 300, 100, 300)

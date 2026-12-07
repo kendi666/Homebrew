@@ -30,6 +30,7 @@ import com.brewmaster.presentation.theme.TextSecondary
 @Composable
 fun StopAlertOverlay(
     totalVolume: Double,
+    timeLimit: Boolean = false,
     onDismiss: () -> Unit
 ) {
     Box(
@@ -43,35 +44,44 @@ fun StopAlertOverlay(
             verticalArrangement = Arrangement.Center,
             modifier = Modifier.padding(32.dp)
         ) {
-            Text(
-                text = "DONE",
-                style = MaterialTheme.typography.displayLarge.copy(
-                    fontSize = 72.sp,
-                    fontWeight = FontWeight.Black,
-                    letterSpacing = 4.sp
-                ),
-                color = LimeGreen
-            )
+            if (timeLimit) {
+                Text(
+                    text = "Time limit! silakan angkat dripper segera",
+                    style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+            } else {
+                Text(
+                    text = "DONE",
+                    style = MaterialTheme.typography.displayLarge.copy(
+                        fontSize = 72.sp,
+                        fontWeight = FontWeight.Black,
+                        letterSpacing = 4.sp
+                    ),
+                    color = LimeGreen
+                )
 
-            Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(8.dp))
 
-            Text(
-                text = "REMOVE THE DRIPPER",
-                style = MaterialTheme.typography.headlineLarge.copy(
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 2.sp
-                ),
-                color = TextPrimary
-            )
+                Text(
+                    text = "REMOVE THE DRIPPER",
+                    style = MaterialTheme.typography.headlineLarge.copy(
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 2.sp
+                    ),
+                    color = TextPrimary
+                )
 
-            Spacer(modifier = Modifier.height(24.dp))
+                Spacer(modifier = Modifier.height(24.dp))
 
-            Text(
-                text = "Brew finished. The scale should read about ${totalVolume.toInt()} g.",
-                style = MaterialTheme.typography.bodyLarge,
-                color = TextSecondary,
-                textAlign = TextAlign.Center
-            )
+                Text(
+                    text = "Brew finished. The scale should read about ${totalVolume.toInt()} g.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
 
             Spacer(modifier = Modifier.height(48.dp))
 

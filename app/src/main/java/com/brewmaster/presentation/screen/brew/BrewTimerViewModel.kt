@@ -37,7 +37,9 @@ data class BrewTimerUiState(
     val showCoach: Boolean = false,
     val usesService: Boolean = false,
     /** The clock paused itself because drawdown was never tapped. */
-    val autoPaused: Boolean = false
+    val autoPaused: Boolean = false,
+    /** The scheduled end was reached, so the dripper reminder is showing. */
+    val timeLimit: Boolean = false
 ) {
     val currentStep: BrewStep?
         get() = calculation?.steps?.getOrNull(currentStepIndex)
@@ -126,10 +128,20 @@ class BrewTimerViewModel @Inject constructor(
         _uiState.update { it.copy(usesService = true) }
     }
 
-    fun onClock(elapsedSeconds: Int, running: Boolean, active: Boolean, autoPaused: Boolean = false) {
+    fun onClock(
+        elapsedSeconds: Int,
+        running: Boolean,
+        active: Boolean,
+        autoPaused: Boolean = false,
+        timeLimit: Boolean = false
+    ) {
         if (!active) return
         val state = _uiState.value
         if (state.isFinished) return
+        if (timeLimit) {
+            applyTimeLimit(elapsedSeconds)
+            return
+        }
         val calc = state.calculation ?: return
         if (calc.steps.isEmpty()) return
         val index = calc.steps.indexOfLast { elapsedSeconds >= it.startTimeSec }
@@ -188,7 +200,7 @@ class BrewTimerViewModel @Inject constructor(
         if (!_uiState.value.isFinished) return
         savedState[KEY_FINISHED] = false
         _uiState.update {
-            it.copy(isFinished = false, showStopAlert = false, showCoach = false)
+            it.copy(isFinished = false, showStopAlert = false, showCoach = false, timeLimit = false)
         }
     }
 
@@ -256,7 +268,8 @@ class BrewTimerViewModel @Inject constructor(
                 isFinished = false,
                 autoPaused = false,
                 showStopAlert = false,
-                showCoach = false
+                showCoach = false,
+                timeLimit = false
             )
         }
         persistClock(0, running = false)
@@ -310,6 +323,26 @@ class BrewTimerViewModel @Inject constructor(
         )
     }
 
+    private fun applyTimeLimit(elapsedSeconds: Int) {
+        timerJob?.cancel()
+        localRunning = false
+        val lastIndex = _uiState.value.calculation?.steps?.lastIndex?.coerceAtLeast(0) ?: 0
+        _uiState.update {
+            it.copy(
+                elapsedSeconds = elapsedSeconds,
+                currentStepIndex = lastIndex,
+                isRunning = false,
+                isPaused = false,
+                isFinished = true,
+                autoPaused = true,
+                showStopAlert = true,
+                timeLimit = true
+            )
+        }
+        persistClock(elapsedSeconds, running = false)
+        savedState[KEY_FINISHED] = true
+    }
+
     private fun localElapsedMs(): Long {
         val live = if (localRunning) SystemClock.elapsedRealtime() - localSegmentStart else 0L
         return localAccumulatedMs + live.coerceAtLeast(0L)
@@ -323,8 +356,10 @@ class BrewTimerViewModel @Inject constructor(
             while (localRunning && !_uiState.value.isFinished) {
                 val seconds = localElapsedSec()
                 val target = _uiState.value.calculation?.totalBrewTimeSec ?: 0
-                if (target > 0 && seconds >= target + BrewTimerService.OVERRUN_LIMIT_SEC) {
-                    pauseLocal(auto = true)
+                if (target > 0 && seconds >= target) {
+                    onClock(seconds, running = true, active = true)
+                    localRunning = false
+                    onClock(seconds, running = false, active = true, autoPaused = true, timeLimit = true)
                     break
                 }
                 onClock(seconds, running = true, active = true)

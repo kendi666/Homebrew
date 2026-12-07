@@ -129,13 +129,13 @@ class CalculateBrewUseCase @Inject constructor() {
             }
         }
 
-        val totalBrewTimeSec = when {
-            technique.id == "custom" && customSteps != null ->
-                customSteps.sumOf { it.durationSec }
-            technique.id == "hario_switch_hybrid" || technique.id == "hybrid_immersion" ->
-                steps.lastOrNull()?.endTimeSec ?: technique.totalBrewTimeSec
-            else -> technique.totalBrewTimeSec
+        val scheduled = if (technique.id == "custom" && customSteps != null) {
+            customSteps.sumOf { it.durationSec }
+        } else {
+            technique.totalBrewTimeSec
         }
+        // The drawdown close is the later of the recipe time and the last step.
+        val totalBrewTimeSec = max(scheduled, steps.lastOrNull()?.endTimeSec ?: 0)
 
         return BrewCalculation(
             technique = technique,
