@@ -37,6 +37,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -77,6 +78,8 @@ fun EzBrewScreen(
     var manual by remember { mutableStateOf(true) }
     var grinder by remember { mutableStateOf<EzGrinderOption?>(null) }
     var advice by remember { mutableStateOf<EzBrewAdvice?>(null) }
+    var adviceFor by remember { mutableStateOf("") }
+    var grindRequest by remember { mutableIntStateOf(0) }
     var usedDevice by remember { mutableStateOf(false) }
     var failureReason by remember { mutableStateOf("") }
 
@@ -91,6 +94,46 @@ fun EzBrewScreen(
     }
 
     fun grinderText() = grinder?.label.orEmpty()
+
+    fun loadGrind(option: EzGrinderOption) {
+        grinder = option
+        advice = null
+        adviceFor = ""
+        failureReason = ""
+        val generation = grindRequest + 1
+        grindRequest = generation
+        val bytes = jpeg
+        val key = AiKeyStore.read(context)
+        val name = option.label
+        busy = true
+        scope.launch {
+            val remote = if (bytes != null && key.isNotBlank()) {
+                withContext(Dispatchers.IO) { EzBrewClient.advise(key, bytes, manual, name) }
+            } else {
+                null
+            }
+            if (generation != grindRequest) return@launch
+            val answer = remote?.advice
+            if (answer != null) {
+                advice = answer
+                adviceFor = name
+                failureReason = ""
+                usedDevice = false
+            } else {
+                failureReason = when {
+                    key.isBlank() -> "API key is empty."
+                    remote?.error != null -> remote.error
+                    else -> "OpenAI replied without a grind setting for $name."
+                }
+                advice = EzBrewClient.fallback(roast, manual, name)
+                adviceFor = name
+                usedDevice = true
+            }
+            busy = false
+        }
+    }
+
+    val shownAdvice = advice?.takeIf { adviceFor == grinder?.label && adviceFor.isNotBlank() }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -194,8 +237,16 @@ fun EzBrewScreen(
                         }
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(selected = manual, onClick = { manual = true }, label = { Text("Manual") })
-                        FilterChip(selected = !manual, onClick = { manual = false }, label = { Text("Espresso") })
+                        FilterChip(selected = manual, onClick = {
+                            manual = true
+                            advice = null
+                            adviceFor = ""
+                        }, label = { Text("Manual") })
+                        FilterChip(selected = !manual, onClick = {
+                            manual = false
+                            advice = null
+                            adviceFor = ""
+                        }, label = { Text("Espresso") })
                     }
                     NextButton(enabled = !busy, label = "Next") { step = 3 }
                 }
@@ -208,52 +259,30 @@ fun EzBrewScreen(
                     EZ_GRINDERS.forEach { option ->
                         FilterChip(
                             selected = grinder == option,
-                            onClick = {
-                                grinder = option
-                                advice = null
-                            },
+                            onClick = { if (!busy || grinder != option) loadGrind(option) },
                             label = { Text(option.label) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
-                    advice?.let { show ->
+                    if (busy) {
+                        Text("Getting a grind for ${grinderText()}…")
+                        CircularProgressIndicator()
+                    }
+                    shownAdvice?.let { show ->
                         if (show.fromDevice) {
                             Text(
                                 "Using the on-device suggestion. $failureReason",
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
-                        Text("Grind: ${show.grindSetting}", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            "Grind for ${grinderText()}: ${show.grindSetting}",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
-                    if (busy) CircularProgressIndicator()
-                    NextButton(enabled = grinderText().isNotBlank() && !busy, label = if (advice == null) "Get grind" else "Next") {
-                        if (advice != null) {
-                            step = 4
-                            return@NextButton
-                        }
-                        val bytes = jpeg
-                        val key = AiKeyStore.read(context)
-                        val name = grinderText()
-                        busy = true
-                        scope.launch {
-                            val remote = if (bytes != null && key.isNotBlank()) {
-                                withContext(Dispatchers.IO) { EzBrewClient.advise(key, bytes, manual, name) }
-                            } else {
-                                null
-                            }
-                            val answer = remote?.advice
-                            if (answer != null) {
-                                advice = answer
-                                failureReason = ""
-                                usedDevice = false
-                            } else {
-                                if (key.isBlank()) failureReason = "API key is empty."
-                                else if (remote?.error != null) failureReason = remote.error
-                                advice = EzBrewClient.fallback(roast, manual, name)
-                                usedDevice = true
-                            }
-                            busy = false
-                        }
+                    NextButton(enabled = shownAdvice != null && !busy, label = "Next") {
+                        step = 4
                     }
                 }
                 4 -> {

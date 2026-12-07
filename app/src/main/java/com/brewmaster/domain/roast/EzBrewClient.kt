@@ -105,21 +105,26 @@ object EzBrewClient {
             Look at the coffee beans by color and surface only.
             Ignore every word, label, and printed roast name in the picture.
             Do not give an Agtron number.
-            The user will brew $style.
-            Grinder: $grinder.
-            Timemore Sculptor 078 moves the burrs about 25 microns per step. For that grinder, grindSetting is the step number.
-            For any other grinder, grindSetting is that grinder's own dial or clicks, not a micron size alone.
+            Brew choice: $style.
+            Selected grinder: $grinder.
+            Recommend the best grind for this photo on that grinder only.
+            ${unitHint(grinder)}
+            grindSetting is the number in that unit. grindUnit is the unit word.
+            Do not reuse a number from another grinder.
             If the beans read light, prefer a manual filter method.
             methodId must be one of: ${METHODS.keys.joinToString(", ")}.
-            Reply with JSON only:
-            {"roast":"filter","readsLight":true,"grindSetting":"24","grindUnit":"steps","methodId":"hoffmann","tempMin":94,"tempMax":97}
+            Reply with JSON only, no sample values:
+            {"roast":"","readsLight":false,"grindSetting":"","grindUnit":"","methodId":"","tempMin":0,"tempMax":0}
         """.trimIndent()
         val raw = vision(apiKey, jpeg, prompt)
         val json = raw.json ?: return EzOutcome(null, raw.error ?: "The OpenAI call failed.")
         val roast = roastOf(json.optString("roast")) ?: RoastClass.OMNI
         val methodId = json.optString("methodId").takeIf { it in METHODS } ?: planFor(roast).techniqueId
-        val unit = json.optString("grindUnit")
+        val unit = json.optString("grindUnit").trim()
         val setting = json.optString("grindSetting").trim()
+        if (setting.isBlank()) {
+            return EzOutcome(null, "OpenAI replied without a grind setting for $grinder.")
+        }
         val shown = listOf(setting, unit).filter { it.isNotBlank() }.joinToString(" ")
         var min = json.optInt("tempMin", 0)
         var max = json.optInt("tempMax", 0)
@@ -132,9 +137,7 @@ object EzBrewClient {
             EzBrewAdvice(
                 roast = roast,
                 readsLight = json.optBoolean("readsLight", roast == RoastClass.FILTER),
-                grindSetting = shown.ifBlank {
-                    fallbackDial(grinder, if (manual) planFor(roast).manualGrind else planFor(roast).espressoGrind)
-                },
+                grindSetting = shown,
                 methodId = methodId,
                 methodName = METHODS[methodId] ?: planFor(roast).techniqueName,
                 tempMin = min,
@@ -184,6 +187,23 @@ object EzBrewClient {
             if (key.length >= 3 && key in compact) score += 3
         }
         return score
+    }
+
+    private fun unitHint(grinder: String): String = when {
+        grinder.contains("078") ->
+            "Timemore Sculptor 078 moves the burrs about 25 µm per step. grindUnit is steps. Choose the step from the beans and the brew choice."
+        grinder.contains("K-Ultra") ->
+            "1Zpresso K-Ultra uses a dial with one decimal. grindUnit is dial. Filter settings are usually between 6.5 and 10. Do not answer in steps."
+        grinder.contains("C40") ->
+            "Comandante C40 uses clicks. grindUnit is clicks."
+        grinder.contains("Guerrero") ->
+            "Guerrero GR 64 Pro uses its own dial number. grindUnit is dial."
+        grinder.contains("ZP6") ->
+            "1Zpresso ZP6 uses a dial with one decimal. grindUnit is dial."
+        grinder.contains("Encore") ->
+            "Baratza Encore uses steps. grindUnit is steps."
+        else ->
+            "Use this grinder's own dial, clicks, or steps. grindUnit names that unit. Do not answer in microns only."
     }
 
     private fun roastOf(raw: String): RoastClass? = when (raw.trim().lowercase()) {
