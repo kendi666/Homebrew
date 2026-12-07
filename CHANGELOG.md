@@ -68,6 +68,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Database schema** — Room schema 10 is exported with the brew-result columns, so the v9→v10 migration can be checked.
 - **Ez Brew grind reaches the brew screen** — the OpenAI grind is asked for in the brew-screen wheel's own unit and range (ZP6 in clicks, K-Pro and K-Ultra as a dial number), commas and words around the number are ignored, and a reply off by ten (85 clicks for an 8.5 dial) is moved onto the wheel. A number outside the grinder's range is rejected and the on-device suggestion is shown with the reason. Before, ZP6 and K-Pro answers were silently replaced on the brew screen.
 - **Ez Brew grind category** — Ready to Brew sets the grind size from the dial the advice gave, so the calculation and the dial agree.
 - **Ez Brew roast is read once** — the photo is sent once to read the roast; the grind request sends that roast (or the one the person picked) as text, so step 3 cannot contradict step 2 and the photo is not paid for twice. The roast can be changed on step 2 even when the photo was read.
