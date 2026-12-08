@@ -1,17 +1,23 @@
 package com.brewmaster.presentation.screen.settings
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -33,14 +39,18 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.brewmaster.data.AiKeyStore
+import com.brewmaster.data.GearStore
+import com.brewmaster.domain.gear.DripperType
+import com.brewmaster.domain.gear.Drippers
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(onNavigateBack: () -> Unit) {
     val context = LocalContext.current
     var key by remember { mutableStateOf(AiKeyStore.read(context)) }
     var saved by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
+    var ownedDrippers by remember { mutableStateOf(GearStore.drippers(context).map { it.id }.toSet()) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -62,6 +72,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
             Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
             Text(
@@ -105,6 +116,36 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
             if (saved) {
                 Spacer(Modifier.height(8.dp))
                 Text("Saved on this phone.", color = MaterialTheme.colorScheme.primary)
+            }
+
+            // My gear: the drippers Ez Brew may pick a recipe for. Saved as soon as one is tapped.
+            Spacer(Modifier.height(28.dp))
+            Text("My gear · drippers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Tick the drippers you own. Ez Brew only suggests methods they can brew. " +
+                    "Not listed? Pick the \"Other\" with the same shape.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            DripperType.entries.forEach { type ->
+                Spacer(Modifier.height(12.dp))
+                Text(type.label, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Drippers.ALL.filter { it.type == type }.forEach { dripper ->
+                        val owned = dripper.id in ownedDrippers
+                        FilterChip(
+                            selected = owned,
+                            onClick = {
+                                ownedDrippers = if (owned) ownedDrippers - dripper.id else ownedDrippers + dripper.id
+                                GearStore.setDrippers(context, ownedDrippers)
+                            },
+                            label = { Text(dripper.name) }
+                        )
+                    }
+                }
             }
         }
     }

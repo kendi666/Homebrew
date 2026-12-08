@@ -20,5 +20,6 @@ data class BrewCalculation(
     /** Filled by the dashboard so a journal entry can say what was brewed. */
     val processId: Int = 0,
     val grinderName: String? = null,
-    val grinderSetting: String? = null
+    val grinderSetting: String? = null,
+    val dripperName: String? = null
 )

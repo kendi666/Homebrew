@@ -1,6 +1,8 @@
 package com.brewmaster.domain.roast
 
 import com.brewmaster.domain.ai.OpenAiChat
+import com.brewmaster.domain.gear.Dripper
+import com.brewmaster.domain.gear.Drippers
 import com.brewmaster.domain.model.CoffeeProcess
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.model.planFor
@@ -136,9 +138,11 @@ object EzBrewClient {
             roastLevel: as printed (light, medium, dark, filter, omni, espresso). A "filter blend" or "filter roast" is filter.
             tastingNotes: as printed, comma separated.
             roastDate: yyyy-MM-dd, only when a roast date is printed. Not a best-before date.
+            brewTemp: the water temperature the roaster recommends, in °C, e.g. "92" or "90-93", only when printed.
+            roasterRecipe: any brewing recipe printed (dose, water, ratio, time), as printed, or "".
             processPreset: the closest of [$presets] for the largest part of the coffee, or "" when unsure.
             Reply with a JSON object only:
-            {"roaster":"","name":"","origin":"","process":"","variety":"","roastLevel":"","tastingNotes":"","roastDate":"","processPreset":""}
+            {"roaster":"","name":"","origin":"","process":"","variety":"","roastLevel":"","tastingNotes":"","roastDate":"","brewTemp":"","roasterRecipe":"","processPreset":""}
         """.trimIndent()
         val raw = OpenAiChat.request(apiKey, prompt, jpeg, maxTokens = 400, highDetail = true)
         val json = raw.json ?: return LabelOutcome(null, raw.error ?: "The OpenAI call failed.")
@@ -154,6 +158,8 @@ object EzBrewClient {
             roastLevel = field("roastLevel"),
             tastingNotes = field("tastingNotes"),
             roastDate = date,
+            brewTemp = field("brewTemp").replace("°C", "").replace("°", "").trim(),
+            roasterRecipe = field("roasterRecipe"),
             presetName = preset
         )
         if (info.isEmpty) return LabelOutcome(null, "No coffee details could be read from that photo.")
@@ -173,7 +179,10 @@ object EzBrewClient {
         espresso: Boolean,
         taste: EzTaste,
         bean: BeanInfo,
-        preset: CoffeeProcess?
+        preset: CoffeeProcess?,
+        dripper: Dripper? = null,
+        /** The water temperature the person set (often the roaster's). Null: the AI picks it. */
+        fixedTemp: Int? = null
     ): EzPlanOutcome {
         val roastLine = buildString {
             append("Roast class: ${roast.name.lowercase(Locale.US)} (settled; do not change it).")
@@ -183,22 +192,35 @@ object EzBrewClient {
             "The app's preset for ${it.processName}: ${it.tempMin}–${it.tempMax} °C, ${it.grindRecommendation.label} grind, " +
                 "1:${one(it.ratioMin)} or longer, note: ${it.extractionNote}."
         } ?: "No process preset."
+        val tempLine = if (fixedTemp != null) {
+            "Water temperature is fixed at $fixedTemp °C (set by the person, often the roaster's advice). " +
+                "Build the grind, ratio and pours around it; tempMin and tempMax are both $fixedTemp."
+        } else if (espresso) {
+            "tempMin and tempMax are whole °C between 85 and 98."
+        } else {
+            "tempMin and tempMax are whole °C between 80 and 100, at most 2 °C apart."
+        }
         val brewLines = if (espresso) {
             """
             Brew: espresso.
             methodId is "". ratio is drink weight per gram of coffee, between 1.5 and 3.
-            tempMin and tempMax are whole °C between 85 and 98.
+            $tempLine
             c40Clicks is usually 7–14 for espresso.
             """.trimIndent()
         } else {
-            val list = METHOD_IDS.mapNotNull { id ->
+            val list = METHOD_IDS.filter { Drippers.allows(dripper, it) }.mapNotNull { id ->
                 methods[id]?.let { "$id (${it.name}, usually 1:${one(it.defaultRatio)}, ${it.focus})" }
             }.joinToString("; ")
+            val dripperLine = dripper?.let {
+                "Dripper: ${it.describe()}. Pick a method that suits it, and set the grind for its flow " +
+                    "(a slower dripper wants a coarser grind than a fast cone for the same brew time)."
+            } ?: "Dripper: not given; assume a fast conical dripper like a Hario V60."
             """
             Brew: manual pour-over, about 15 g of coffee.
+            $dripperLine
             methodId is one of: $list.
             ratio is grams of water per gram of coffee, between 13 and 18.
-            tempMin and tempMax are whole °C between 80 and 100, at most 2 °C apart.
+            $tempLine
             c40Clicks is usually 18–34 for pour-over.
             """.trimIndent()
         }
@@ -229,13 +251,16 @@ object EzBrewClient {
             return EzPlanOutcome(null, "OpenAI suggested ${trim(clicks)} Comandante clicks, outside ${trim(clickRange.start)}–${trim(clickRange.endInclusive)}.")
         }
 
-        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset)
-        val methodId = if (espresso) "" else json.optString("methodId").trim().takeIf { it in methods } ?: fallback.methodId
+        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset, dripper, fixedTemp)
+        val methodId = if (espresso) "" else json.optString("methodId").trim()
+            .takeIf { it in methods && Drippers.allows(dripper, it) } ?: fallback.methodId
         val methodName = if (espresso) ESPRESSO_METHOD else methods[methodId]?.name ?: fallback.methodName
         val ratioRange = if (espresso) 1.5..3.0 else 13.0..18.0
         val ratio = number(json, "ratio")?.takeIf { it in ratioRange } ?: fallback.ratio
         val tempRange = if (espresso) 85..98 else 80..100
-        val (tempMin, tempMax) = temps(json, tempRange) ?: (fallback.tempMin to fallback.tempMax)
+        val (tempMin, tempMax) = fixedTemp?.let { it to it }
+            ?: temps(json, tempRange)
+            ?: (fallback.tempMin to fallback.tempMax)
 
         return EzPlanOutcome(
             EzPlan(
@@ -263,7 +288,9 @@ object EzBrewClient {
         readsLight: Boolean,
         espresso: Boolean,
         taste: EzTaste,
-        preset: CoffeeProcess?
+        preset: CoffeeProcess?,
+        dripper: Dripper? = null,
+        fixedTemp: Int? = null
     ): EzPlan {
         val roastPlan = planFor(roast)
         if (espresso) {
@@ -279,8 +306,8 @@ object EzBrewClient {
                 roast, readsLight, espresso = true, taste = taste,
                 c40Clicks = clicks.coerceIn(5.0, 18.0),
                 methodId = "", methodName = ESPRESSO_METHOD,
-                tempMin = (min + taste.tempShift).coerceIn(85, 98),
-                tempMax = (max + taste.tempShift).coerceIn(85, 98),
+                tempMin = fixedTemp ?: (min + taste.tempShift).coerceIn(85, 98),
+                tempMax = fixedTemp ?: (max + taste.tempShift).coerceIn(85, 98),
                 ratio = ratio,
                 why = "${roast.label} roast with the ${taste.label.lowercase(Locale.US)} target, from the app's roast map.",
                 tip = "Taste and move one step at a time: finer for more sweetness, coarser if it turns bitter.",
@@ -291,7 +318,10 @@ object EzBrewClient {
         val clicks = GrindBridge.referenceClicks(size, espresso = false) + taste.clickShift
         val baseMin = preset?.tempMin ?: roastPlan.tempMin
         val baseMax = preset?.tempMax ?: roastPlan.tempMax
-        val methodId = roastPlan.techniqueId
+        // The roast's usual method, unless the dripper cannot brew it.
+        val methodId = roastPlan.techniqueId.takeIf { Drippers.allows(dripper, it) }
+            ?: Drippers.defaultMethod(dripper)
+            ?: METHOD_IDS.first { Drippers.allows(dripper, it) }
         val baseRatio = preset?.ratioMin ?: methods[methodId]?.defaultRatio ?: 16.0
         val source = preset?.let { "${it.processName} preset" } ?: "${roast.label} roast map"
         return EzPlan(
@@ -299,8 +329,8 @@ object EzBrewClient {
             c40Clicks = clicks.coerceIn(12.0, 40.0),
             methodId = methodId,
             methodName = methods[methodId]?.name ?: roastPlan.techniqueName,
-            tempMin = (baseMin + taste.tempShift).coerceIn(80, 100),
-            tempMax = (baseMax + taste.tempShift).coerceIn(80, 100),
+            tempMin = fixedTemp ?: (baseMin + taste.tempShift).coerceIn(80, 100),
+            tempMax = fixedTemp ?: (baseMax + taste.tempShift).coerceIn(80, 100),
             ratio = (baseRatio + taste.ratioShift).coerceIn(13.0, 18.0),
             why = "From the app's $source, nudged for the ${taste.label.lowercase(Locale.US)} target.",
             tip = TIPS.getValue(taste),

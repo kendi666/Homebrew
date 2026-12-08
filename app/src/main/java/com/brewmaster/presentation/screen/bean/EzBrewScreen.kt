@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,6 +38,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -47,6 +49,7 @@ import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.roast.BeanInfo
 import com.brewmaster.domain.roast.EZ_GRINDERS
 import com.brewmaster.domain.roast.EzTaste
+import com.brewmaster.domain.gear.DripperType
 import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
 import java.util.Locale
@@ -190,6 +193,8 @@ private fun BeanFields(bean: BeanInfo, onChange: ((BeanInfo) -> BeanInfo) -> Uni
     Field("Roast on the bag (light, filter, omni…)", bean.roastLevel) { v -> onChange { it.copy(roastLevel = v) } }
     Field("Tasting notes", bean.tastingNotes, singleLine = false) { v -> onChange { it.copy(tastingNotes = v) } }
     Field("Roast date (yyyy-mm-dd)", bean.roastDate) { v -> onChange { it.copy(roastDate = v) } }
+    Field("Roaster's water temperature (°C)", bean.brewTemp) { v -> onChange { it.copy(brewTemp = v) } }
+    Field("Roaster's recipe", bean.roasterRecipe, singleLine = false) { v -> onChange { it.copy(roasterRecipe = v) } }
 }
 
 @Composable
@@ -241,6 +246,50 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
         FilterChip(selected = !vm.manual, onClick = { vm.chooseManual(false) }, label = { Text("Espresso") })
     }
     if (!vm.manual) Hint("Espresso gives a grind, ratio and temperature. The brew screen runs manual methods only.")
+
+    if (vm.manual) {
+        Label("Dripper")
+        if (!vm.hasGear) Hint("Tip: tick the drippers you own in Settings → My gear, and only those show here.")
+        DripperType.entries.forEach { type ->
+            val ofType = vm.drippers.filter { it.type == type }
+            if (ofType.isNotEmpty()) {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    ofType.forEach { option ->
+                        FilterChip(selected = vm.dripper == option, onClick = { vm.chooseDripper(option) }, label = { Text(option.name) })
+                    }
+                }
+            }
+        }
+        Hint(
+            vm.dripper?.let { "${it.type.label} · ${it.flow.label.lowercase(Locale.US)} flow. Only methods it can brew are suggested." }
+                ?: "No dripper chosen: any method may be suggested."
+        )
+    }
+
+    Label("Water temperature")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(selected = !vm.tempFixed, onClick = { vm.chooseTempFixed(false) }, label = { Text("AI decides") })
+        FilterChip(selected = vm.tempFixed, onClick = { vm.chooseTempFixed(true) }, label = { Text("I set it") })
+    }
+    if (vm.tempFixed) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "−",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.clickable { vm.changeTemp(-1) }.padding(horizontal = 18.dp, vertical = 4.dp)
+            )
+            Text("${vm.fixedTemp} °C", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+            Text(
+                "+",
+                style = MaterialTheme.typography.headlineMedium,
+                modifier = Modifier.clickable { vm.changeTemp(1) }.padding(horizontal = 18.dp, vertical = 4.dp)
+            )
+        }
+    }
+    vm.bean.suggestedTemp()?.let { fromBag ->
+        Hint("The roaster suggests ${vm.bean.brewTemp} °C" + if (vm.tempFixed && vm.fixedTemp == fromBag) " (set)." else ".")
+    }
+    if (vm.tempFixed) Hint("The recipe is built around this temperature: grind, ratio and pours adjust to it.")
 
     Label("Taste target")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -308,7 +357,9 @@ private fun RecipeStep(vm: EzBrewViewModel) {
             Text("${plan.tempMin}–${plan.tempMax} °C")
             Text(ratioText(plan.ratio, plan.espresso))
             Text("Grind: ${grind.display} on ${vm.grinder?.label}")
+            if (!plan.espresso) vm.dripper?.let { Text("Dripper: ${it.name}") }
             Text("Taste target: ${plan.taste.label}")
+            if (vm.tempFixed) Hint("Temperature set by you.")
         }
     }
     if (plan.why.isNotBlank()) {

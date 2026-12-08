@@ -24,7 +24,9 @@ data class BeanBrewStart(
     /** The taste target, shown on the brew screen. The recipe numbers already include it. */
     val targetProfile: TargetProfile? = null,
     /** The beans, so the brew screen and the journal carry their name and process. */
-    val bean: CoffeeBean? = null
+    val bean: CoffeeBean? = null,
+    /** The dripper chosen in Ez Brew, for the journal. */
+    val dripperName: String? = null
 )
 
 object BrewSession {

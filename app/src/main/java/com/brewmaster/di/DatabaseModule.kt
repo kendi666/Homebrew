@@ -39,7 +39,8 @@ object DatabaseModule {
                 BrewMasterDatabase.MIGRATION_6_7,
                 BrewMasterDatabase.MIGRATION_7_8,
                 BrewMasterDatabase.MIGRATION_8_9,
-                BrewMasterDatabase.MIGRATION_9_10
+                BrewMasterDatabase.MIGRATION_9_10,
+                BrewMasterDatabase.MIGRATION_10_11
             )
             .addCallback(BrewMasterDatabase.prepopulateCallback(scope) { instance!! })
             .build()

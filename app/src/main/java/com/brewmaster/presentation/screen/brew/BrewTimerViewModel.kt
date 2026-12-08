@@ -322,6 +322,7 @@ class BrewTimerViewModel @Inject constructor(
                 createdAt = System.currentTimeMillis(),
                 grinderName = calc.grinderName,
                 grinderSetting = calc.grinderSetting,
+                dripper = calc.dripperName,
                 brewTimeSec = state.elapsedSeconds
             )
         )

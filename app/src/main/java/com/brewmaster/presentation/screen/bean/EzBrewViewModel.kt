@@ -11,6 +11,9 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.brewmaster.data.AiKeyStore
+import com.brewmaster.data.GearStore
+import com.brewmaster.domain.gear.Dripper
+import com.brewmaster.domain.gear.Drippers
 import com.brewmaster.domain.model.CoffeeBean
 import com.brewmaster.domain.model.CoffeeProcess
 import com.brewmaster.domain.model.RoastClass
@@ -97,6 +100,22 @@ class EzBrewViewModel @Inject constructor(
     var taste by mutableStateOf(EzTaste.BALANCED)
         private set
 
+    // ------------------------------------------------------------ dripper + water temperature
+    /** The drippers from My gear; the whole catalogue when none are set. */
+    var drippers by mutableStateOf<List<Dripper>>(emptyList())
+        private set
+    var hasGear by mutableStateOf(false)
+        private set
+    var dripper by mutableStateOf<Dripper?>(null)
+        private set
+    /** False: the AI picks the temperature. True: [fixedTemp] is used as is. */
+    var tempFixed by mutableStateOf(false)
+        private set
+    var fixedTemp by mutableIntStateOf(92)
+        private set
+    /** Set once the person touches the temperature, so the bag no longer overrides it. */
+    private var tempTouched = false
+
     // ------------------------------------------------------------ recipe + grinder
     var plan by mutableStateOf<EzPlan?>(null)
         private set
@@ -125,7 +144,9 @@ class EzBrewViewModel @Inject constructor(
         val readsLight: Boolean,
         val manual: Boolean,
         val taste: EzTaste,
-        val bean: BeanInfo
+        val bean: BeanInfo,
+        val dripperId: String?,
+        val fixedTemp: Int?
     )
 
     private val planCache = mutableMapOf<PlanKey, EzPlan>()
@@ -139,6 +160,21 @@ class EzBrewViewModel @Inject constructor(
     init {
         viewModelScope.launch { getBeans().collect { savedBeans = it } }
         viewModelScope.launch { getProcesses().collect { processes = it } }
+        loadGear()
+    }
+
+    /** My gear may have changed in Settings since the wizard opened. */
+    private fun loadGear() {
+        val owned = GearStore.drippers(context)
+        hasGear = owned.isNotEmpty()
+        drippers = owned.ifEmpty { Drippers.ALL }
+        val last = GearStore.lastDripper(context)
+        dripper = when {
+            dripper != null && dripper in drippers -> dripper
+            last != null && last in drippers -> last
+            owned.size == 1 -> owned.first()
+            else -> null
+        }
     }
 
     /** The app's process preset for the current beans. */
@@ -265,6 +301,14 @@ class EzBrewViewModel @Inject constructor(
 
     fun nextFromBean() {
         if (readingLabel) return
+        loadGear()
+        // The roaster's temperature is the starting point until the person changes it.
+        if (!tempTouched) {
+            bean.suggestedTemp()?.let { fromBag ->
+                tempFixed = true
+                fixedTemp = fromBag
+            }
+        }
         // The bag's roast is the starting point when the photo did not settle it.
         if (!roastFromPhoto && !roastChosen) {
             roastFromBag()?.let { fromBag ->
@@ -311,6 +355,29 @@ class EzBrewViewModel @Inject constructor(
         dropPlan()
     }
 
+    /** Tap the chosen dripper again to clear it (then every method is allowed). */
+    fun chooseDripper(value: Dripper) {
+        dripper = if (dripper == value) null else value
+        GearStore.setLastDripper(context, dripper?.id)
+        dropPlan()
+    }
+
+    fun chooseTempFixed(value: Boolean) {
+        tempTouched = true
+        if (tempFixed == value) return
+        tempFixed = value
+        dropPlan()
+    }
+
+    fun changeTemp(delta: Int) {
+        tempTouched = true
+        val next = (fixedTemp + delta).coerceIn(if (manual) 80 else 85, if (manual) 100 else 98)
+        if (next == fixedTemp && tempFixed) return
+        fixedTemp = next
+        tempFixed = true
+        dropPlan()
+    }
+
     fun nextFromBrewChoice() {
         if (readingRoast) return
         step = 4
@@ -331,7 +398,11 @@ class EzBrewViewModel @Inject constructor(
         requestPlan()
     }
 
-    private fun currentKey() = PlanKey(roast, readsLight, manual, taste, bean)
+    private fun currentKey() = PlanKey(
+        roast, readsLight, manual, taste, bean,
+        dripperId = dripper?.id.takeIf { manual },
+        fixedTemp = fixedTemp.takeIf { tempFixed }
+    )
 
     private fun requestPlan() {
         val key = currentKey()
@@ -345,16 +416,17 @@ class EzBrewViewModel @Inject constructor(
             return
         }
         val presetNow = preset
+        val dripperNow = Drippers.byId(key.dripperId)
         val apiKey = AiKeyStore.read(context)
         if (apiKey.isBlank()) {
             planFailure = "API key is empty."
-            plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow)
+            plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp)
             return
         }
         loadingPlan = true
         planJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                EzBrewClient.plan(apiKey, key.roast, key.readsLight, !key.manual, key.taste, key.bean, presetNow)
+                EzBrewClient.plan(apiKey, key.roast, key.readsLight, !key.manual, key.taste, key.bean, presetNow, dripperNow, key.fixedTemp)
             }
             loadingPlan = false
             val answer = outcome.plan
@@ -364,7 +436,7 @@ class EzBrewViewModel @Inject constructor(
                 plan = answer
             } else {
                 planFailure = outcome.error ?: "OpenAI gave no recipe."
-                plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow)
+                plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp)
             }
         }
     }
@@ -406,7 +478,8 @@ class EzBrewViewModel @Inject constructor(
                     otherSetting = converted.display.takeIf { offWheel },
                     ratio = current.ratio,
                     targetProfile = current.taste.profile,
-                    bean = savedBean
+                    bean = savedBean,
+                    dripperName = dripper?.name
                 )
             )
         }

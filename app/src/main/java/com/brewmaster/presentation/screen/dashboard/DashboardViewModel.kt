@@ -69,7 +69,9 @@ data class DashboardUiState(
      * these instead of the wheel's grinder. Cleared when the grind chip, grinder, or dial changes.
      */
     val otherGrinder: String? = null,
-    val otherSetting: String? = null
+    val otherSetting: String? = null,
+    /** Dripper from Ez Brew, saved with the brew. Cleared when a recipe is loaded. */
+    val dripperName: String? = null
 )
 
 @HiltViewModel
@@ -165,6 +167,7 @@ class DashboardViewModel @Inject constructor(
                 grinderClicks = dial,
                 otherGrinder = plan.otherGrinder,
                 otherSetting = plan.otherSetting,
+                dripperName = plan.dripperName,
                 tempOverride = true,
                 customTempMin = plan.tempMin,
                 customTempMax = plan.tempMax,
@@ -474,6 +477,7 @@ class DashboardViewModel @Inject constructor(
                 grinderClicks = grinderSetting.orEmpty(),
                 otherGrinder = null,
                 otherSetting = null,
+                dripperName = null,
                 targetProfile = recipe.targetProfile ?: it.targetProfile,
                 customSteps = recipe.customSteps ?: it.customSteps,
                 editingRecipeId = recipe.id,
@@ -586,7 +590,8 @@ class DashboardViewModel @Inject constructor(
             processId = state.selectedProcess?.id ?: 0,
             grinderName = state.otherGrinder
                 ?: state.selectedGrinder?.name?.takeIf { state.grinderClicks.isNotBlank() },
-            grinderSetting = state.otherSetting ?: state.grinderClicks.ifBlank { null }
+            grinderSetting = state.otherSetting ?: state.grinderClicks.ifBlank { null },
+            dripperName = state.dripperName
         )
 
         val clicks = parseClicks(state.grinderClicks)

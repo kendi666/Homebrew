@@ -145,9 +145,11 @@ class BrewJournalViewModel @Inject constructor(
         grinderName: String?,
         grinderSetting: String?,
         brewTimeSec: Int?,
-        notes: String?
+        notes: String?,
+        dripper: String?
     ) {
         val updated = log.copy(
+            dripper = dripper?.trim()?.ifBlank { null },
             tds = tds,
             beverageWeight = beverageWeight,
             tempUsed = tempUsed,

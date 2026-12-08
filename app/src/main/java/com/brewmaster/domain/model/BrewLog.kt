@@ -22,7 +22,9 @@ data class BrewLog(
     /** Weighed cup (the drink, not the water poured), in g. */
     val beverageWeight: Double? = null,
     /** The last next-brew suggestion for this log, as shown on the card. */
-    val nextBrewAdvice: String? = null
+    val nextBrewAdvice: String? = null,
+    /** Dripper name from the catalogue ("Hario V60"). */
+    val dripper: String? = null
 ) {
     /** Water poured, in g. */
     val waterWeight: Double get() = coffeeWeight * ratio

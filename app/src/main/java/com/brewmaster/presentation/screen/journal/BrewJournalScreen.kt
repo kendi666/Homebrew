@@ -54,8 +54,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.brewmaster.data.GearStore
 import com.brewmaster.domain.coach.BrewResult
+import com.brewmaster.domain.gear.Drippers
 import com.brewmaster.domain.roast.EZ_GRINDERS
 import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.domain.model.BrewLog
@@ -258,6 +261,7 @@ private fun BrewLogCard(
             Text(
                 text = "$techniqueLabel · ${log.coffeeWeight}g · 1:${formatRatio(log.ratio)} · ${log.grindSize.label}" +
                     (if (log.isIce) " · Iced" else "") +
+                    log.dripper?.let { " · $it" }.orEmpty() +
                     log.grinderSetting?.let { dial -> " · ${log.grinderName?.let { "$it " }.orEmpty()}$dial" }.orEmpty() +
                     log.brewTimeSec?.let { sec -> " · %d:%02d".format(sec / 60, sec % 60) }.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
@@ -373,10 +377,18 @@ private fun BrewResultDialog(
         grinderName: String?,
         grinderSetting: String?,
         brewTimeSec: Int?,
-        notes: String?
+        notes: String?,
+        dripper: String?
     ) -> Unit
 ) {
     val estimate = BrewResult.estimatedBeverage(log)
+    val context = LocalContext.current
+    // My gear first; the whole catalogue when none is set. A saved name not in the list is kept.
+    val dripperOptions = remember {
+        GearStore.drippers(context).ifEmpty { Drippers.ALL }.map { it.name }
+            .let { names -> if (log.dripper != null && log.dripper !in names) names + log.dripper else names }
+    }
+    var dripperText by remember(log.id) { mutableStateOf(log.dripper.orEmpty()) }
     var tdsText by remember(log.id) { mutableStateOf(log.tds?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()) }
     var cupText by remember(log.id) { mutableStateOf(log.beverageWeight?.let { BrewResult.one(it) }.orEmpty()) }
     var tempText by remember(log.id) { mutableStateOf(log.tempUsed?.toString().orEmpty()) }
@@ -476,6 +488,13 @@ private fun BrewResultDialog(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
+                FieldLabel("Dripper")
+                ChipFlowRow(
+                    options = dripperOptions.map { it to it },
+                    selectedKey = dripperText,
+                    onSelect = { dripperText = if (dripperText == it) "" else it }
+                )
+                Spacer(Modifier.height(10.dp))
                 FieldLabel("Grinder")
                 val chosen = GrindBridge.optionFor(grinderText)?.label
                 ChipFlowRow(
@@ -529,7 +548,8 @@ private fun BrewResultDialog(
                             grinderText,
                             settingText,
                             parseTime(timeText) ?: log.brewTimeSec,
-                            notesText
+                            notesText,
+                            dripperText
                         )
                     }
                 }

@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **My gear · drippers** — Settings lists common drippers by shape (conical: Hario V60, Timemore Crystal Eye, Timemore Vector × Matt Winton, Origami, Cafec Flower, Kono Meimon, Hario Mugen, Chemex, Suji SD1R; flat-bottom: Kalita Wave, Orea, April, Fellow Stagg X, Timemore B75; wedge: Kalita 101/102, Melitta; with a valve: Hario Switch, Clever) plus an "Other" for each shape, so nothing is typed. Tick the ones you own.
+- **Ez Brew dripper** — step 3 picks the dripper (from My gear, last one remembered). Only methods it can brew are offered to the AI (Switch recipes need a valve; a Clever only steeps), its shape and flow shape the grind, and it goes to the brew screen and the journal (database v11). The journal result can correct it, and next-brew advice is told the dripper.
+- **Ez Brew water temperature** — "AI decides" or "I set it" with − / +. A roaster's temperature read from the bag (or typed) starts it at that value, and the recipe is built around it. The label scan also keeps any brewing recipe the roaster prints, and the AI is told it.
 - **Real kettle temperature** — the after-brew screen has − / + for the temperature you actually used, starting from the recipe's, and the journal saves that instead of the middle of the recipe's range. It can still be corrected in the journal's result dialog.
 - **Ez Brew, more precise** — six steps: bean photo (optional), the bag, roast + brew + taste target, grinder, recipe, ready.
   - **The bag**: scan the label (roaster, name, origin, process, variety, roast, tasting notes, roast date; copied, not guessed, and editable) or pick a saved bean. The process is matched to the app's presets (Anaerobic Natural, Infused, …). The photo and the bag are shown side by side when they disagree on the roast.

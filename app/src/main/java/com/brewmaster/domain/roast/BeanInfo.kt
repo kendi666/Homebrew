@@ -22,17 +22,30 @@ data class BeanInfo(
     val tastingNotes: String = "",
     /** yyyy-MM-dd when known. */
     val roastDate: String = "",
+    /** The roaster's water temperature as printed ("92", "90-93"). */
+    val brewTemp: String = "",
+    /** Any brewing recipe the roaster prints (dose, water, ratio, time). */
+    val roasterRecipe: String = "",
     /** The app's process preset the label reading picked ("Anaerobic Natural"), if any. */
     val presetName: String = "",
     /** Set when this came from a saved bean; that bean is reused instead of saved again. */
     val savedId: Int? = null
 ) {
     val isEmpty: Boolean
-        get() = listOf(roaster, name, origin, process, variety, roastLevel, tastingNotes, roastDate).all { it.isBlank() }
+        get() = listOf(roaster, name, origin, process, variety, roastLevel, tastingNotes, roastDate, brewTemp, roasterRecipe)
+            .all { it.isBlank() }
 
     /** "tadasih September Filterblend" — what the journal and the bean list show. */
     val displayName: String
         get() = listOf(roaster, name).filter { it.isNotBlank() }.joinToString(" ").trim()
+
+    /** The roaster's temperature as one number (the middle of a range), or null. */
+    fun suggestedTemp(): Int? {
+        val values = Regex("""\d{2,3}""").findAll(brewTemp).mapNotNull { it.value.toIntOrNull() }
+            .filter { it in 80..100 }.toList()
+        if (values.isEmpty()) return null
+        return (values.min() + values.max() + 1) / 2
+    }
 
     fun daysSinceRoast(today: LocalDate = LocalDate.now()): Long? = runCatching {
         ChronoUnit.DAYS.between(LocalDate.parse(roastDate.trim()), today)
@@ -49,6 +62,8 @@ data class BeanInfo(
         roastLevel.takeIf { it.isNotBlank() }?.let { parts += "roast on the bag: $it" }
         tastingNotes.takeIf { it.isNotBlank() }?.let { parts += "roaster's tasting notes: $it" }
         daysSinceRoast()?.let { parts += "roasted $it days ago" }
+        brewTemp.takeIf { it.isNotBlank() }?.let { parts += "roaster's water temperature: $it °C" }
+        roasterRecipe.takeIf { it.isNotBlank() }?.let { parts += "roaster's recipe: $it" }
         return parts.joinToString("; ")
     }
 

@@ -36,7 +36,8 @@ class BrewLogRepositoryImpl @Inject constructor(
             grinderSetting = log.grinderSetting,
             brewTimeSec = log.brewTimeSec,
             tempUsed = log.tempUsed,
-            notes = log.notes
+            notes = log.notes,
+            dripper = log.dripper
         )
     }
 
@@ -63,7 +64,8 @@ class BrewLogRepositoryImpl @Inject constructor(
             brewTimeSec = brewTimeSec,
             tds = tds,
             beverageWeight = beverageWeight,
-            nextBrewAdvice = nextBrewAdvice
+            nextBrewAdvice = nextBrewAdvice,
+            dripper = dripper
         )
     }
 
@@ -86,7 +88,8 @@ class BrewLogRepositoryImpl @Inject constructor(
             brewTimeSec = brewTimeSec,
             tds = tds,
             beverageWeight = beverageWeight,
-            nextBrewAdvice = nextBrewAdvice
+            nextBrewAdvice = nextBrewAdvice,
+            dripper = dripper
         )
     }
 }

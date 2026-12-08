@@ -2,6 +2,7 @@ package com.brewmaster.domain.coach
 
 import com.brewmaster.domain.ai.OpenAiChat
 import com.brewmaster.domain.model.BrewLog
+import com.brewmaster.domain.gear.Drippers
 import com.brewmaster.domain.roast.GrindBridge
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -97,6 +98,7 @@ object BrewFeedbackClient {
         parts += "method $techniqueName"
         parts += "dose ${one(log.coffeeWeight)} g, water ${log.waterWeight.roundToInt()} g (1:${one(log.ratio)})"
         if (log.isIce) parts += "iced"
+        log.dripper?.let { name -> parts += "dripper ${Drippers.byName(name)?.describe() ?: name}" }
         log.tempUsed?.let { parts += "kettle $it °C" }
         log.grinderSetting?.takeIf { it.isNotBlank() }?.let { setting ->
             parts += "grinder ${log.grinderName ?: "unknown"} at $setting"
