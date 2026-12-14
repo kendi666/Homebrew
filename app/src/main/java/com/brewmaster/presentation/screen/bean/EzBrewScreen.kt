@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -25,6 +26,8 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -38,6 +41,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
@@ -52,6 +61,9 @@ import com.brewmaster.domain.roast.EzTaste
 import com.brewmaster.domain.gear.DripperType
 import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
+import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneOffset
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -166,7 +178,6 @@ private fun BeanStep(vm: EzBrewViewModel, onScan: () -> Unit) {
                 preset?.let { "Process preset: ${it.processName} · ${it.tempMin}–${it.tempMax} °C · ${it.extractionNote}" }
                     ?: "No process preset matches; the recipe still uses the process text."
             )
-            vm.bean.daysSinceRoast()?.let { days -> Hint("Roasted $days days ago.") }
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -192,19 +203,69 @@ private fun BeanFields(bean: BeanInfo, onChange: ((BeanInfo) -> BeanInfo) -> Uni
     Field("Variety", bean.variety) { v -> onChange { it.copy(variety = v) } }
     Field("Roast on the bag (light, filter, omni…)", bean.roastLevel) { v -> onChange { it.copy(roastLevel = v) } }
     Field("Tasting notes", bean.tastingNotes, singleLine = false) { v -> onChange { it.copy(tastingNotes = v) } }
-    Field("Roast date (yyyy-mm-dd)", bean.roastDate) { v -> onChange { it.copy(roastDate = v) } }
-    Field("Roaster's water temperature (°C)", bean.brewTemp) { v -> onChange { it.copy(brewTemp = v) } }
-    Field("Roaster's recipe", bean.roasterRecipe, singleLine = false) { v -> onChange { it.copy(roasterRecipe = v) } }
+    RoastDateField(bean) { date -> onChange { it.copy(roastDate = date) } }
+    Label("Roaster's brewing clue (optional)")
+    Hint("From the bag or the roaster's card. The AI weighs it but may change it if the beans call for it.")
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Field("Temperature °C", bean.brewTemp, keyboard = KeyboardType.Number, modifier = Modifier.weight(1f)) { v ->
+            onChange { it.copy(brewTemp = v) }
+        }
+        Field("Ratio 1:", bean.brewRatio, keyboard = KeyboardType.Decimal, modifier = Modifier.weight(1f)) { v ->
+            onChange { it.copy(brewRatio = v) }
+        }
+    }
+}
+
+/** Roast date from a calendar, so it is always a real date. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RoastDateField(bean: BeanInfo, onDate: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val current = runCatching { LocalDate.parse(bean.roastDate.trim()) }.getOrNull()
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        OutlinedButton(onClick = { open = true }) {
+            Text(current?.let { "Roast date: $it" } ?: "Set roast date")
+        }
+        if (current != null) TextButton(onClick = { onDate("") }) { Text("Clear") }
+    }
+    bean.daysSinceRoast()?.let { Hint("Roasted $it days ago.") }
+    if (open) {
+        val state = rememberDatePickerState(
+            initialSelectedDateMillis = (current ?: LocalDate.now()).atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { open = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    state.selectedDateMillis?.let { millis ->
+                        onDate(Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString())
+                    }
+                    open = false
+                }) { Text("OK") }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } }
+        ) {
+            DatePicker(state = state)
+        }
+    }
 }
 
 @Composable
-private fun Field(label: String, value: String, singleLine: Boolean = true, onValue: (String) -> Unit) {
+private fun Field(
+    label: String,
+    value: String,
+    singleLine: Boolean = true,
+    keyboard: KeyboardType = KeyboardType.Text,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    onValue: (String) -> Unit
+) {
     OutlinedTextField(
         value = value,
         onValueChange = onValue,
         label = { Text(label) },
         singleLine = singleLine,
-        modifier = Modifier.fillMaxWidth()
+        keyboardOptions = KeyboardOptions(keyboardType = keyboard),
+        modifier = modifier
     )
 }
 
@@ -286,8 +347,8 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
             )
         }
     }
-    vm.bean.suggestedTemp()?.let { fromBag ->
-        Hint("The roaster suggests ${vm.bean.brewTemp} °C" + if (vm.tempFixed && vm.fixedTemp == fromBag) " (set)." else ".")
+    vm.bean.clueText()?.let { clue ->
+        Hint("Roaster's clue: $clue. The AI weighs it as a hint" + if (vm.tempFixed) "; your temperature is fixed." else ".")
     }
     if (vm.tempFixed) Hint("The recipe is built around this temperature: grind, ratio and pours adjust to it.")
 
@@ -360,6 +421,7 @@ private fun RecipeStep(vm: EzBrewViewModel) {
             if (!plan.espresso) vm.dripper?.let { Text("Dripper: ${it.name}") }
             Text("Taste target: ${plan.taste.label}")
             if (vm.tempFixed) Hint("Temperature set by you.")
+            vm.bean.clueText()?.let { Hint("Roaster suggested: $it") }
         }
     }
     if (plan.why.isNotBlank()) {

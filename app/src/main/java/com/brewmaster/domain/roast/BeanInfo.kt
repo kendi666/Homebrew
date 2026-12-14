@@ -22,17 +22,17 @@ data class BeanInfo(
     val tastingNotes: String = "",
     /** yyyy-MM-dd when known. */
     val roastDate: String = "",
-    /** The roaster's water temperature as printed ("92", "90-93"). */
+    /** The roaster's water temperature as printed ("92", "90-93"). A hint for the AI, not a rule. */
     val brewTemp: String = "",
-    /** Any brewing recipe the roaster prints (dose, water, ratio, time). */
-    val roasterRecipe: String = "",
+    /** The roaster's ratio as water per gram of coffee ("16" for 1:16). A hint for the AI, not a rule. */
+    val brewRatio: String = "",
     /** The app's process preset the label reading picked ("Anaerobic Natural"), if any. */
     val presetName: String = "",
     /** Set when this came from a saved bean; that bean is reused instead of saved again. */
     val savedId: Int? = null
 ) {
     val isEmpty: Boolean
-        get() = listOf(roaster, name, origin, process, variety, roastLevel, tastingNotes, roastDate, brewTemp, roasterRecipe)
+        get() = listOf(roaster, name, origin, process, variety, roastLevel, tastingNotes, roastDate, brewTemp, brewRatio)
             .all { it.isBlank() }
 
     /** "tadasih September Filterblend" — what the journal and the bean list show. */
@@ -45,6 +45,28 @@ data class BeanInfo(
             .filter { it in 80..100 }.toList()
         if (values.isEmpty()) return null
         return (values.min() + values.max() + 1) / 2
+    }
+
+    /** The roaster's ratio as water per gram (16.0 for "1:16", 16.0 for "15:240"), or null. */
+    fun suggestedRatio(): Double? {
+        val numbers = Regex("""\d+(?:[.,]\d+)?""").findAll(brewRatio)
+            .mapNotNull { it.value.replace(',', '.').toDoubleOrNull() }.toList()
+        val ratio = when {
+            numbers.size >= 2 && numbers[0] > 1.0 -> numbers[1] / numbers[0]  // "15:240" or "15 g / 240 ml"
+            numbers.size >= 2 -> numbers[1]                                      // "1:16"
+            numbers.size == 1 -> numbers[0]                                      // "16"
+            else -> return null
+        }
+        return ratio.takeIf { it in 10.0..20.0 }?.let { (it * 10).toLong() / 10.0 }
+    }
+
+    /** "92 °C · 1:16" from what the roaster gave, or null when they gave neither. */
+    fun clueText(): String? {
+        val parts = listOfNotNull(
+            suggestedTemp()?.let { "$it °C" },
+            suggestedRatio()?.let { "1:" + if (it % 1.0 == 0.0) it.toLong().toString() else it.toString() }
+        )
+        return parts.joinToString(" · ").ifBlank { null }
     }
 
     fun daysSinceRoast(today: LocalDate = LocalDate.now()): Long? = runCatching {
@@ -62,15 +84,18 @@ data class BeanInfo(
         roastLevel.takeIf { it.isNotBlank() }?.let { parts += "roast on the bag: $it" }
         tastingNotes.takeIf { it.isNotBlank() }?.let { parts += "roaster's tasting notes: $it" }
         daysSinceRoast()?.let { parts += "roasted $it days ago" }
-        brewTemp.takeIf { it.isNotBlank() }?.let { parts += "roaster's water temperature: $it °C" }
-        roasterRecipe.takeIf { it.isNotBlank() }?.let { parts += "roaster's recipe: $it" }
         return parts.joinToString("; ")
     }
 
-    /** The process preset for these beans: the one the label reading picked, else a match on the text. */
+    /**
+     * The process preset for these beans. The text decides first, because blends list
+     * several processes and the fermented one sets the brew ("Washed; Natural; Hybrid
+     * Anaerobic Natural" is Anaerobic Natural, not Washed). The label reading's pick
+     * is used only when the text matches nothing.
+     */
     fun preset(processes: List<CoffeeProcess>): CoffeeProcess? =
-        processes.firstOrNull { presetName.isNotBlank() && it.processName.equals(presetName.trim(), ignoreCase = true) }
-            ?: matchProcess(process, processes)
+        matchProcess(process, processes)
+            ?: processes.firstOrNull { presetName.isNotBlank() && it.processName.equals(presetName.trim(), ignoreCase = true) }
 
     /** The saved-bean form. [processes] are the app's process presets. */
     fun toCoffeeBean(processes: List<CoffeeProcess>, fallbackRoast: String, id: Int = 0): CoffeeBean {

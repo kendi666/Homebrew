@@ -113,8 +113,6 @@ class EzBrewViewModel @Inject constructor(
         private set
     var fixedTemp by mutableIntStateOf(92)
         private set
-    /** Set once the person touches the temperature, so the bag no longer overrides it. */
-    private var tempTouched = false
 
     // ------------------------------------------------------------ recipe + grinder
     var plan by mutableStateOf<EzPlan?>(null)
@@ -302,13 +300,7 @@ class EzBrewViewModel @Inject constructor(
     fun nextFromBean() {
         if (readingLabel) return
         loadGear()
-        // The roaster's temperature is the starting point until the person changes it.
-        if (!tempTouched) {
-            bean.suggestedTemp()?.let { fromBag ->
-                tempFixed = true
-                fixedTemp = fromBag
-            }
-        }
+        // The roaster's temperature and ratio go to the AI as a hint; they do not lock anything here.
         // The bag's roast is the starting point when the photo did not settle it.
         if (!roastFromPhoto && !roastChosen) {
             roastFromBag()?.let { fromBag ->
@@ -362,15 +354,15 @@ class EzBrewViewModel @Inject constructor(
         dropPlan()
     }
 
+    /** "I set it" starts from the roaster's temperature when the bag gave one. */
     fun chooseTempFixed(value: Boolean) {
-        tempTouched = true
         if (tempFixed == value) return
+        if (value) bean.suggestedTemp()?.let { fixedTemp = it }
         tempFixed = value
         dropPlan()
     }
 
     fun changeTemp(delta: Int) {
-        tempTouched = true
         val next = (fixedTemp + delta).coerceIn(if (manual) 80 else 85, if (manual) 100 else 98)
         if (next == fixedTemp && tempFixed) return
         fixedTemp = next
@@ -420,7 +412,7 @@ class EzBrewViewModel @Inject constructor(
         val apiKey = AiKeyStore.read(context)
         if (apiKey.isBlank()) {
             planFailure = "API key is empty."
-            plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp)
+            plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp, key.bean)
             return
         }
         loadingPlan = true
@@ -436,7 +428,7 @@ class EzBrewViewModel @Inject constructor(
                 plan = answer
             } else {
                 planFailure = outcome.error ?: "OpenAI gave no recipe."
-                plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp)
+                plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp, key.bean)
             }
         }
     }

@@ -139,10 +139,10 @@ object EzBrewClient {
             tastingNotes: as printed, comma separated.
             roastDate: yyyy-MM-dd, only when a roast date is printed. Not a best-before date.
             brewTemp: the water temperature the roaster recommends, in °C, e.g. "92" or "90-93", only when printed.
-            roasterRecipe: any brewing recipe printed (dose, water, ratio, time), as printed, or "".
-            processPreset: the closest of [$presets] for the largest part of the coffee, or "" when unsure.
+            brewRatio: the roaster's brew ratio as grams of water per gram of coffee, e.g. "16" for 1:16 or for 15 g : 240 ml, only when printed.
+            processPreset: the closest of [$presets] for the coffee as a whole. For a blend, a fermented process (anaerobic, infused, co-fermented) outweighs washed. "" when unsure.
             Reply with a JSON object only:
-            {"roaster":"","name":"","origin":"","process":"","variety":"","roastLevel":"","tastingNotes":"","roastDate":"","brewTemp":"","roasterRecipe":"","processPreset":""}
+            {"roaster":"","name":"","origin":"","process":"","variety":"","roastLevel":"","tastingNotes":"","roastDate":"","brewTemp":"","brewRatio":"","processPreset":""}
         """.trimIndent()
         val raw = OpenAiChat.request(apiKey, prompt, jpeg, maxTokens = 400, highDetail = true)
         val json = raw.json ?: return LabelOutcome(null, raw.error ?: "The OpenAI call failed.")
@@ -159,7 +159,7 @@ object EzBrewClient {
             tastingNotes = field("tastingNotes"),
             roastDate = date,
             brewTemp = field("brewTemp").replace("°C", "").replace("°", "").trim(),
-            roasterRecipe = field("roasterRecipe"),
+            brewRatio = field("brewRatio"),
             presetName = preset
         )
         if (info.isEmpty) return LabelOutcome(null, "No coffee details could be read from that photo.")
@@ -219,6 +219,8 @@ object EzBrewClient {
             Brew: manual pour-over, about 15 g of coffee.
             $dripperLine
             methodId is one of: $list.
+            Choose the method from the beans, the roast, the taste target and the dripper's shape and flow.
+            A brand, designer or collaborator name is never a reason to pick a method named after that person.
             ratio is grams of water per gram of coffee, between 13 and 18.
             $tempLine
             c40Clicks is usually 18–34 for pour-over.
@@ -230,12 +232,13 @@ object EzBrewClient {
             Beans: ${bean.describe()}
             $presetLine
             $brewLines
+            ${clueLine(bean, fixedTemp)}
             Taste target: ${taste.label} — ${taste.brief}. Shape every number toward it.
             Fermented, anaerobic, infused or co-fermented coffees extract fast and turn harsh: lean cooler and coarser.
             Light, dense, washed coffees want hotter water. Use the roaster's tasting notes to judge what to protect.
             Grind: answer c40Clicks, clicks from zero on a Comandante C40 MK4 (the reference grinder).
             The app converts it to the person's grinder, so do not answer for any other grinder.
-            why: one or two sentences linking the beans and the taste target to this recipe.
+            why: one or two sentences linking the beans and the taste target to this recipe, including why this method, and, when the roaster gave a clue, whether you followed it.
             tip: one practical pouring tip for the taste target.
             Reply with a JSON object only:
             {"c40Clicks":0,"methodId":"","ratio":0,"tempMin":0,"tempMax":0,"why":"","tip":""}
@@ -251,7 +254,7 @@ object EzBrewClient {
             return EzPlanOutcome(null, "OpenAI suggested ${trim(clicks)} Comandante clicks, outside ${trim(clickRange.start)}–${trim(clickRange.endInclusive)}.")
         }
 
-        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset, dripper, fixedTemp)
+        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset, dripper, fixedTemp, bean)
         val methodId = if (espresso) "" else json.optString("methodId").trim()
             .takeIf { it in methods && Drippers.allows(dripper, it) } ?: fallback.methodId
         val methodName = if (espresso) ESPRESSO_METHOD else methods[methodId]?.name ?: fallback.methodName
@@ -290,9 +293,13 @@ object EzBrewClient {
         taste: EzTaste,
         preset: CoffeeProcess?,
         dripper: Dripper? = null,
-        fixedTemp: Int? = null
+        fixedTemp: Int? = null,
+        /** Roaster's temperature and ratio, used as the starting point when there is no AI. */
+        bean: BeanInfo? = null
     ): EzPlan {
         val roastPlan = planFor(roast)
+        val clueTemp = bean?.suggestedTemp()
+        val clueRatio = bean?.suggestedRatio()
         if (espresso) {
             val clicks = GrindBridge.referenceClicks(roastPlan.espressoGrind, espresso = true) + taste.clickShift / 2.0
             val (min, max) = espressoTemps(roast)
@@ -316,14 +323,18 @@ object EzBrewClient {
         }
         val size = preset?.grindRecommendation ?: roastPlan.manualGrind
         val clicks = GrindBridge.referenceClicks(size, espresso = false) + taste.clickShift
-        val baseMin = preset?.tempMin ?: roastPlan.tempMin
-        val baseMax = preset?.tempMax ?: roastPlan.tempMax
+        // The roaster knows their coffee: their clue beats the app's generic presets here.
+        val baseMin = clueTemp ?: preset?.tempMin ?: roastPlan.tempMin
+        val baseMax = clueTemp ?: preset?.tempMax ?: roastPlan.tempMax
         // The roast's usual method, unless the dripper cannot brew it.
         val methodId = roastPlan.techniqueId.takeIf { Drippers.allows(dripper, it) }
             ?: Drippers.defaultMethod(dripper)
             ?: METHOD_IDS.first { Drippers.allows(dripper, it) }
-        val baseRatio = preset?.ratioMin ?: methods[methodId]?.defaultRatio ?: 16.0
-        val source = preset?.let { "${it.processName} preset" } ?: "${roast.label} roast map"
+        val baseRatio = clueRatio ?: preset?.ratioMin ?: methods[methodId]?.defaultRatio ?: 16.0
+        val source = listOfNotNull(
+            bean?.clueText()?.let { "roaster's clue ($it)" },
+            preset?.let { "${it.processName} preset" }
+        ).joinToString(" and ").ifBlank { "${roast.label} roast map" }
         return EzPlan(
             roast, readsLight, espresso = false, taste = taste,
             c40Clicks = clicks.coerceIn(12.0, 40.0),
@@ -336,6 +347,20 @@ object EzBrewClient {
             tip = TIPS.getValue(taste),
             fromDevice = true
         )
+    }
+
+    /**
+     * The roaster's brewing clue, as a hint the AI weighs. A temperature the person
+     * set themselves is a rule instead, so the roaster's temperature is then left out.
+     */
+    private fun clueLine(bean: BeanInfo, fixedTemp: Int?): String {
+        val temp = bean.suggestedTemp()?.takeIf { fixedTemp == null }?.let { "water $it °C" }
+        val ratio = bean.suggestedRatio()?.let { "ratio 1:${one(it)}" }
+        val parts = listOfNotNull(temp, ratio)
+        if (parts.isEmpty()) return "Roaster's brewing clue: none."
+        return "Roaster's brewing clue (a hint, not a rule): ${parts.joinToString(", ")}. " +
+            "Follow it when it suits these beans, the roast, the dripper and the taste target; " +
+            "if your analysis says otherwise, change it and say so in why."
     }
 
     /** Starting espresso temperatures per roast class. Darker roasts extract more easily. */

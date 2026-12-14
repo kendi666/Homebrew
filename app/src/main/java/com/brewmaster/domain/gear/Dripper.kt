@@ -24,11 +24,16 @@ data class Dripper(
     val percolation: Boolean = true,
     val valve: Boolean = false,
     /** Short fact the AI is told. Only well-known, uncontroversial facts. */
-    val note: String = ""
+    val note: String = "",
+    /**
+     * The name the AI is told. Collaboration names are left out: "× Matt Winton"
+     * made the AI pick the Winton 5 Pour every time, whatever the beans or taste.
+     */
+    val aiName: String = name
 ) {
-    /** One line for the AI. */
+    /** One line for the AI: shape and flow, not who designed it. */
     fun describe(): String =
-        "$name (${type.label.lowercase(Locale.US)}, ${flow.label.lowercase(Locale.US)} flow: ${type.brief}" +
+        "$aiName (${type.label.lowercase(Locale.US)}, ${flow.label.lowercase(Locale.US)} flow: ${type.brief}" +
             (if (note.isNotBlank()) "; $note" else "") + ")"
 }
 
@@ -47,8 +52,8 @@ object Drippers {
             "timemore_vector_winton", "Timemore Vector × Matt Winton", DripperType.CONICAL, DripperFlow.FAST,
             note = "60° cone, one large open hole, three rib zones (stabilization, sealing, acceleration) built to " +
                 "speed the drawdown and avoid late-stage stalls, six air vents at the rim, steel core with a double " +
-                "wall (heats up fast), made for 10–18 g; Timemore's flow test: 12.5 g washed, Sculptor 078 at 12.5, " +
-                "30 g bloom then three 70 g pours"
+                "wall (heats up fast), made for 10–18 g; a fast-flow test used 12.5 g washed at about 33 Comandante clicks",
+            aiName = "Timemore Crystal Eye Vector"
         ),
         Dripper("origami", "Origami", DripperType.CONICAL, DripperFlow.FAST, note = "deep ribs; takes cone or wave filters"),
         Dripper("cafec_flower", "Cafec Flower", DripperType.CONICAL, DripperFlow.MEDIUM, note = "petal-shaped ribs"),
