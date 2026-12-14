@@ -221,7 +221,7 @@ object EzBrewClient {
             methodId is one of: $list.
             Choose the method from the beans, the roast, the taste target and the dripper's shape and flow.
             A brand, designer or collaborator name is never a reason to pick a method named after that person.
-            ratio is grams of water per gram of coffee, between 13 and 18.
+            ratio is grams of water per gram of coffee, between 13 and 20 (darker roasts can run longer, toward 1:18–1:20).
             $tempLine
             c40Clicks is usually 18–34 for pour-over.
             """.trimIndent()
@@ -258,7 +258,7 @@ object EzBrewClient {
         val methodId = if (espresso) "" else json.optString("methodId").trim()
             .takeIf { it in methods && Drippers.allows(dripper, it) } ?: fallback.methodId
         val methodName = if (espresso) ESPRESSO_METHOD else methods[methodId]?.name ?: fallback.methodName
-        val ratioRange = if (espresso) 1.5..3.0 else 13.0..18.0
+        val ratioRange = if (espresso) 1.5..3.0 else 13.0..20.0
         val ratio = number(json, "ratio")?.takeIf { it in ratioRange } ?: fallback.ratio
         val tempRange = if (espresso) 85..98 else 80..100
         val (tempMin, tempMax) = fixedTemp?.let { it to it }
@@ -342,7 +342,7 @@ object EzBrewClient {
             methodName = methods[methodId]?.name ?: roastPlan.techniqueName,
             tempMin = fixedTemp ?: (baseMin + taste.tempShift).coerceIn(80, 100),
             tempMax = fixedTemp ?: (baseMax + taste.tempShift).coerceIn(80, 100),
-            ratio = (baseRatio + taste.ratioShift).coerceIn(13.0, 18.0),
+            ratio = (baseRatio + taste.ratioShift).coerceIn(13.0, 20.0),
             why = "From the app's $source, nudged for the ${taste.label.lowercase(Locale.US)} target.",
             tip = TIPS.getValue(taste),
             fromDevice = true

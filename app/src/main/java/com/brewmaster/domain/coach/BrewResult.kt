@@ -1,6 +1,7 @@
 package com.brewmaster.domain.coach
 
 import com.brewmaster.domain.model.BrewLog
+import com.brewmaster.domain.roast.GrindBridge
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -22,6 +23,43 @@ object BrewResult {
     fun estimatedBeverage(log: BrewLog): Double =
         (log.waterWeight - log.coffeeWeight * RETENTION).coerceAtLeast(0.0)
 
+    /** What a refractometer reading makes mandatory for the next brew. */
+    enum class Need(val instruction: String) {
+        LESS_EXTRACTION("lower the extraction: grind coarser or water cooler"),
+        MORE_EXTRACTION("raise the extraction: grind finer or water hotter"),
+        LONGER_RATIO("lower the strength: a longer ratio (more water per gram of coffee)"),
+        SHORTER_RATIO("raise the strength: a shorter ratio (less water per gram of coffee)")
+    }
+
+    /**
+     * The correction the measurement requires, or null when there is no reading or
+     * it is inside the target box. Extraction comes first (grind and temperature),
+     * strength second (ratio), the way the calibration card orders them.
+     */
+    fun measuredNeed(log: BrewLog): Need? {
+        val ext = log.extractionPercent ?: return null
+        val tds = log.tds ?: return null
+        return when {
+            ext > EXT_MAX -> Need.LESS_EXTRACTION
+            ext < EXT_MIN -> Need.MORE_EXTRACTION
+            tds > TDS_MAX -> Need.LONGER_RATIO
+            tds < TDS_MIN -> Need.SHORTER_RATIO
+            else -> null
+        }
+    }
+
+    /** "Based on: TDS 1.39 % · EXT 22.3 % (measured), taste" — shown under the advice. */
+    fun basis(log: BrewLog): String {
+        val ext = log.extractionPercent
+        val tds = log.tds
+        val taste = readTaste(log.notes).any
+        return when {
+            ext != null && tds != null ->
+                "Based on: TDS ${pct(tds, 2)} · EXT ${pct(ext)} (measured, leads)" + if (taste) " + taste" else ""
+            else -> "Based on: taste (no TDS reading)"
+        }
+    }
+
     /** "Strong · ideal extraction" style label, or null without a result. */
     fun verdict(log: BrewLog): String? {
         val ext = log.extractionPercent ?: return null
@@ -39,27 +77,57 @@ object BrewResult {
         return "$strength · $extraction"
     }
 
+    /** What the taste note says, in English or Indonesian (the after-brew choices included). */
+    data class TasteRead(
+        val balanced: Boolean,
+        val bitter: Boolean,
+        val sour: Boolean,
+        val weak: Boolean,
+        val strong: Boolean,
+        val flat: Boolean,
+        val slow: Boolean
+    ) {
+        /** Bitter and sour at once: uneven extraction, not a recipe number. */
+        val uneven: Boolean get() = bitter && sour
+        val any: Boolean get() = balanced || bitter || sour || weak || strong || flat || slow
+    }
+
+    fun readTaste(notes: String?): TasteRead {
+        val taste = notes.orEmpty().lowercase(Locale.ROOT)
+        fun has(vararg words: String) = words.any { it in taste }
+        return TasteRead(
+            balanced = has("balanced", "just right", "seimbang", "pas banget", "sudah pas", "enak banget"),
+            bitter = has("bitter", "pahit", "astring", "sepat", "drying", "dry finish", "kering", "harsh", "over-extract"),
+            sour = has("sour", "asam", "kecut", "salty", "asin", "thin", "under-extract", "drains too fast"),
+            weak = has("weak", "watery", "encer", "hambar", "tipis"),
+            strong = has("too strong", "heavy", "pekat", "kental", "terlalu kuat"),
+            flat = has("flat", "muted", "datar"),
+            slow = has("too slow", "clog", "lambat", "mampet")
+        )
+    }
+
+    /** The after-brew "Balanced / just right" choice, or a note that says the same. */
+    fun isBalanced(log: BrewLog): Boolean = readTaste(log.notes).let { it.balanced && !it.bitter && !it.sour }
+
     /**
      * One change for the next brew, worked out on the phone. Used when there is no
-     * API key or the OpenAI call fails. Taste words (English or Indonesian) break ties.
+     * API key or the OpenAI call fails. With a TDS reading the numbers lead and the
+     * taste breaks ties; without one, the taste alone decides, the way a calibration
+     * card reads the cup: under-extracted (sour, thin) → finer; over-extracted
+     * (bitter, dry) → coarser; weak or strong → ratio; balanced → keep.
      */
     fun localAdvice(log: BrewLog): String? {
-        val ext = log.extractionPercent ?: return null
-        val tds = log.tds ?: return null
-        val taste = log.notes.orEmpty().lowercase(Locale.ROOT)
-        val bitter = listOf("bitter", "pahit", "astring", "sepat", "dry", "kering", "harsh").any { it in taste }
-        val sour = listOf("sour", "asam", "kecut", "salty", "asin", "thin").any { it in taste }
+        val read = readTaste(log.notes)
+        val ext = log.extractionPercent
+        val tds = log.tds
+        if (ext == null || tds == null) return tasteAdvice(log, read)
+        val bitter = read.bitter
+        val sour = read.sour
         val grind = log.grinderSetting?.takeIf { it.isNotBlank() }
             ?.let { "${log.grinderName?.let { name -> "$name " }.orEmpty()}$it" }
             ?: "the grinder"
         // "8.2" on a K-Ultra moves by tenths, the Sculptor 078 by half marks; "24" clicks or Encore steps by whole numbers.
-        val dialSetting = log.grinderSetting?.trim()?.let { Regex("""^\d+[.,]\d""").containsMatchIn(it) } == true
-        val halfMarks = log.grinderName.orEmpty().contains("sculptor", ignoreCase = true)
-        val amount = when {
-            halfMarks -> "0.5–1 on the dial"
-            dialSetting -> "0.2–0.3 on the dial"
-            else -> "2–3 steps/clicks"
-        }
+        val amount = GrindBridge.moveAmount(log.grinderName, log.grinderSetting)
 
         return when {
             ext > EXT_MAX || (bitter && ext >= 20.0) -> listOf(
@@ -83,6 +151,57 @@ object BrewResult {
                 "Expect: the same cup. Change one thing only if the taste asks for it."
             ).joinToString("\n")
         }
+    }
+
+    /** No refractometer: one change from the taste alone. Null when the note says nothing usable. */
+    private fun tasteAdvice(log: BrewLog, read: TasteRead): String? {
+        val grind = log.grinderSetting?.takeIf { it.isNotBlank() }
+            ?.let { "${log.grinderName?.let { name -> "$name " }.orEmpty()}$it" }
+            ?: "the grinder"
+        val amount = GrindBridge.moveAmount(log.grinderName, log.grinderSetting)
+        fun ratio(up: Boolean): String {
+            val next = if (up) log.ratio + 1.0 else (log.ratio - 1.0).coerceAtLeast(10.0)
+            return "Ratio: 1:${one(log.ratio)} → 1:${one(next)} (${(log.coffeeWeight * next).roundToInt()} g water)"
+        }
+        val lines = when {
+            read.balanced && !read.bitter && !read.sour -> listOf(
+                "None: keep this recipe",
+                "Why: the cup tasted balanced, so this is the reference for these beans.",
+                "Expect: the same cup. To explore, change one thing only."
+            )
+            read.uneven -> listOf(
+                "Pour: even out the bloom and the pours",
+                "Why: bitter and sour together means some grounds over- and some under-extracted; the numbers are not the problem.",
+                "Expect: a cleaner cup at the same recipe. Swirl after the bloom and keep the water level even."
+            )
+            read.bitter || read.slow -> listOf(
+                "Grind: $grind → $amount coarser",
+                "Why: a bitter, dry or slow cup is over-extracted; a coarser grind pulls less.",
+                "Expect: a shorter brew, less bitterness. If it is already coarse, try 1–2 °C cooler next."
+            )
+            read.sour -> listOf(
+                "Grind: $grind → $amount finer",
+                "Why: a sour, sharp or thin cup is under-extracted; a finer grind pulls more.",
+                "Expect: a longer brew, more sweetness. If it is already fine, try 1–2 °C hotter next."
+            )
+            read.weak -> listOf(
+                ratio(up = false),
+                "Why: a weak or watery cup needs more coffee per water; ratio sets the strength.",
+                "Expect: a stronger cup with the same balance."
+            )
+            read.strong -> listOf(
+                ratio(up = true),
+                "Why: a heavy or too strong cup needs more water; ratio sets the strength.",
+                "Expect: a lighter cup with the same balance."
+            )
+            read.flat -> listOf(
+                "Temperature: ${log.tempUsed?.let { "$it °C → ${(it + 2).coerceAtMost(100)} °C" } ?: "+2 °C"}",
+                "Why: a flat, muted cup often needs hotter water to lift the aromatics.",
+                "Expect: more aroma and sweetness. Check the roast date too."
+            )
+            else -> return null
+        }
+        return lines.joinToString("\n")
     }
 
     /** Extraction stays about the same; more or less water moves strength. */

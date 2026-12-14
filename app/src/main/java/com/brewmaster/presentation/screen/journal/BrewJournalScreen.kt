@@ -58,10 +58,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.brewmaster.data.GearStore
 import com.brewmaster.domain.coach.BrewResult
+import com.brewmaster.domain.coach.Calibration
 import com.brewmaster.domain.gear.Drippers
 import com.brewmaster.domain.roast.EZ_GRINDERS
 import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.domain.model.BrewLog
+import com.brewmaster.domain.model.BrewSymptom
 import com.brewmaster.domain.model.GrindSize
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -160,9 +162,37 @@ fun BrewJournalScreen(
                             )
                         }
                     }
-                    items(state.logs, key = { it.id }) { log ->
+                    // Calibration: pick a bean to see its brews with what changed each time.
+                    val beans = Calibration.beansBeingDialedIn(state.logs)
+                    if (beans.isNotEmpty()) {
+                        item {
+                            FieldLabel("Dial-in by bean")
+                            ChipFlowRow(
+                                options = listOf("" to "All brews") + beans.map { it to it },
+                                selectedKey = state.beanFilter.orEmpty(),
+                                onSelect = { viewModel.setBeanFilter(it) }
+                            )
+                        }
+                    }
+                    val shown = state.beanFilter?.let { bean -> state.logs.filter { Calibration.sameBean(it, bean) } }
+                        ?: state.logs
+                    val previous = Calibration.previousOf(state.logs)
+                    val references = Calibration.referenceIds(state.logs)
+                    state.beanFilter?.let { bean ->
+                        item {
+                            Text(
+                                text = "$bean · ${shown.size} brews. Change one thing per brew; the balanced cup becomes the reference.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    items(shown, key = { it.id }) { log ->
                         BrewLogCard(
                             log = log,
+                            previous = previous[log.id],
+                            isReference = log.id in references,
+                            techniqueNames = state.techniqueNames,
                             techniqueLabel = state.techniqueNames[log.techniqueId] ?: log.techniqueId,
                             onDelete = { viewModel.requestDeleteLog(log) },
                             onResult = { viewModel.openResult(log) },
@@ -222,6 +252,9 @@ fun BrewJournalScreen(
 @Composable
 private fun BrewLogCard(
     log: BrewLog,
+    previous: BrewLog?,
+    isReference: Boolean,
+    techniqueNames: Map<String, String>,
     techniqueLabel: String,
     onDelete: () -> Unit,
     onResult: () -> Unit,
@@ -280,8 +313,50 @@ private fun BrewLogCard(
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }
+            CalibrationSection(log, previous, isReference, techniqueNames)
             ResultSection(log, onResult, onAdvice, adviceLoading, fallbackReason)
         }
+    }
+}
+
+/** The dial-in trail: reference badge, what changed since the last brew of these beans, how the cup moved. */
+@Composable
+private fun CalibrationSection(
+    log: BrewLog,
+    previous: BrewLog?,
+    isReference: Boolean,
+    techniqueNames: Map<String, String>
+) {
+    if (isReference) {
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = "✅ Reference recipe for these beans",
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+    previous ?: return
+    val changes = Calibration.changes(previous, log, techniqueNames)
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = if (changes.isEmpty()) "Same recipe as the last brew" else "Changed: ${changes.joinToString(" · ")}",
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurface
+    )
+    if (changes.size > 1) {
+        Text(
+            text = "${changes.size} things changed at once, so it is hard to tell which one helped.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+    Calibration.result(previous, log)?.let {
+        Text(
+            text = "Result: $it",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -299,7 +374,7 @@ private fun ResultSection(
     if (ext != null && tds != null) {
         Spacer(modifier = Modifier.height(6.dp))
         Text(
-            text = "TDS ${String.format(Locale.US, "%.2f", tds)} % · EXT ${BrewResult.one(ext)} % · cup ${BrewResult.one(log.beverageWeight ?: 0.0)} g",
+            text = "TDS ${String.format(Locale.US, "%.2f", tds)} % · EXT ${BrewResult.one(ext)} % · est. yield ${BrewResult.one(log.beverageWeight ?: 0.0)} g",
             style = MaterialTheme.typography.bodyMedium,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface
@@ -342,11 +417,20 @@ private fun ResultSection(
             }
         }
     }
+    if (fallbackReason != null && log.nextBrewAdvice.isNullOrBlank()) {
+        Text(
+            text = fallbackReason,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.error
+        )
+    }
+    // Calibration works by taste alone; a TDS reading only makes it more precise.
+    val canAdvise = ext != null || !log.notes.isNullOrBlank()
     Row(verticalAlignment = Alignment.CenterVertically) {
         TextButton(onClick = onResult) {
-            Text(if (tds == null) "Add TDS result" else "Edit result")
+            Text(if (tds == null && log.notes.isNullOrBlank()) "Add result" else "Edit result")
         }
-        if (ext != null) {
+        if (canAdvise) {
             if (adviceLoading) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(Modifier.width(8.dp))
@@ -371,8 +455,8 @@ private fun BrewResultDialog(
     onDismiss: () -> Unit,
     onSave: (
         log: BrewLog,
-        tds: Double,
-        beverageWeight: Double,
+        tds: Double?,
+        beverageWeight: Double?,
         tempUsed: Int?,
         grinderName: String?,
         grinderSetting: String?,
@@ -409,8 +493,14 @@ private fun BrewResultDialog(
         text = {
             Column(modifier = Modifier.verticalScroll(rememberScrollState())) {
                 Text(
-                    text = "${BrewResult.one(log.coffeeWeight)} g coffee · ${log.waterWeight.toInt()} g water",
+                    text = "Dose ${BrewResult.one(log.coffeeWeight)} g · water poured ${log.waterWeight.toInt()} g. " +
+                        "Extraction uses this dose, so it must match what you brewed.",
                     style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "TDS and est. yield are optional. How it tasted is enough for next-brew advice; a TDS reading, when given, decides it.",
+                    style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(Modifier.height(8.dp))
@@ -427,7 +517,7 @@ private fun BrewResultDialog(
                     OutlinedTextField(
                         value = cupText,
                         onValueChange = { cupText = it },
-                        label = { Text("Cup (g)") },
+                        label = { Text("Est. Yield (g)") },
                         singleLine = true,
                         isError = cupText.isNotBlank() && cup == null,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
@@ -435,9 +525,9 @@ private fun BrewResultDialog(
                     )
                 }
                 Text(
-                    text = "Weigh the drink, not the water poured" +
-                        (if (log.isIce) ", ice included" else "") +
-                        ". Not weighed? About ${estimate.toInt()} g.",
+                    text = "Est. Yield = the brewed coffee, same as \"Est. Yield\" in a refractometer app, not \"Water\"" +
+                        (if (log.isIce) " (ice included)" else "") +
+                        ". Weighing the server (tared) is even more exact. Not sure? About ${estimate.toInt()} g.",
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -450,8 +540,8 @@ private fun BrewResultDialog(
                 // the bed keeps about 2 g per g of coffee, and the extraction would read too high.
                 if (cup != null && log.coffeeWeight > 0 && cup > log.waterWeight - log.coffeeWeight) {
                     Text(
-                        text = "That is close to the ${log.waterWeight.toInt()} g of water poured. The cup is usually " +
-                            "about ${estimate.toInt()} g, because the coffee bed keeps water. Weigh the drink, " +
+                        text = "That is close to the ${log.waterWeight.toInt()} g of water poured. The est. yield is usually " +
+                            "about ${estimate.toInt()} g, because the coffee bed keeps water. Use the yield, not the water, " +
                             "or extraction will read too high.",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.error
@@ -527,19 +617,30 @@ private fun BrewResultDialog(
                     )
                 }
                 Spacer(Modifier.height(10.dp))
+                // The same taste choices as after a brew, so the note reads the same way every time.
+                FieldLabel("How it tasted")
+                val tasteLabel = BrewSymptom.entries.firstOrNull { notesText.startsWith(it.label) }?.label
+                ChipFlowRow(
+                    options = BrewSymptom.entries.map { it.label to "${it.emoji} ${it.label}" },
+                    selectedKey = tasteLabel.orEmpty(),
+                    onSelect = { picked -> notesText = withTaste(notesText, tasteLabel, picked) }
+                )
                 OutlinedTextField(
                     value = notesText,
                     onValueChange = { notesText = it },
-                    label = { Text("Taste (e.g. bitter finish)") },
+                    label = { Text("Taste notes (e.g. bitter finish)") },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
         },
         confirmButton = {
+            // TDS and cup are optional together: taste alone is enough, but half a reading is not.
+            val noReading = tdsText.isBlank() && cupText.isBlank()
+            val fullReading = tds != null && cup != null
             TextButton(
-                enabled = tds != null && cup != null,
+                enabled = noReading || fullReading,
                 onClick = {
-                    if (tds != null && cup != null) {
+                    if (noReading || fullReading) {
                         onSave(
                             log,
                             tds,
@@ -564,6 +665,25 @@ private fun BrewResultDialog(
 }
 
 private fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+
+/**
+ * Puts a taste choice at the start of the note, replacing the previous choice and
+ * keeping what was typed after it. Tapping the chosen one again removes it.
+ */
+private fun withTaste(notes: String, current: String?, picked: String): String {
+    // The after-brew screen saves "<choice>. <diagnosis>"; drop both, or an old
+    // "Under-extracted" would sit next to a new "Bitter" and read as uneven.
+    val old = BrewSymptom.entries.firstOrNull { it.label == current }
+    val rest = if (old == null) {
+        notes.trim()
+    } else {
+        notes.removePrefix(old.label).trimStart('.', ' ')
+            .removePrefix(old.diagnosis).trimStart('.', ' ')
+            .trim()
+    }
+    if (current == picked) return rest
+    return if (rest.isBlank()) picked else "$picked. $rest"
+}
 
 /** "3:30" or "210" (seconds) → 210. */
 private fun parseTime(text: String): Int? {

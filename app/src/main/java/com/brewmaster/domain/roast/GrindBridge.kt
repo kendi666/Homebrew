@@ -125,6 +125,34 @@ object GrindBridge {
         return "${option.label}: ${profile.unitLabel} ${profile.formatDial(profile.dialMin)}–${profile.formatDial(profile.dialMax)}, in $marks"
     }
 
+    /**
+     * A small grind move in the grinder's own marks: "0.5–1 on the dial" for the
+     * Sculptor 078, "0.2–0.3 on the dial" for a K-Ultra, "2–3 clicks" for a C40.
+     * Unknown grinders fall back on what the setting looks like.
+     */
+    fun moveAmount(grinderName: String?, setting: String? = null): String {
+        val option = optionFor(grinderName)
+        if (option != null) {
+            val compact = option.label.lowercase(Locale.US).replace(" ", "")
+            val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
+            val profile = profileFor(option, compact)
+            val step = wheel?.dialStep ?: profile?.dialStep
+            val unit = when {
+                wheel != null -> if (wheel.dialStep < 1.0) "dial" else wheel.unitLabel
+                else -> profile?.unitLabel ?: "clicks"
+            }
+            if (step != null) {
+                return when {
+                    step >= 1.0 -> "2–3 $unit"
+                    step >= 0.5 -> "0.5–1 on the dial"
+                    else -> "0.2–0.3 on the dial"
+                }
+            }
+        }
+        val decimal = setting?.trim()?.let { Regex("""^\d+[.,]\d""").containsMatchIn(it) } == true
+        return if (decimal) "0.2–0.3 on the dial" else "2–3 steps or clicks"
+    }
+
     private fun profileFor(option: EzGrinderOption, compact: String): GrindConversionProfile? {
         val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
             ?: when {

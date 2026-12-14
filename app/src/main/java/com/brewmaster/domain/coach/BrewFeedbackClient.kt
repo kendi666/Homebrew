@@ -30,7 +30,21 @@ object BrewFeedbackClient {
         techniqueNames: Map<String, String>
     ): FeedbackOutcome {
         val ext = log.extractionPercent
-            ?: return FeedbackOutcome(null, "Add the TDS and the cup weight first.")
+        if (ext == null && !BrewResult.readTaste(log.notes).any && log.notes.isNullOrBlank()) {
+            return FeedbackOutcome(null, "Add how the cup tasted (or a TDS reading) first.")
+        }
+        val need = BrewResult.measuredNeed(log)
+        val measureLines = if (ext != null) {
+            "Targets: extraction ${BrewResult.EXT_MIN.roundToInt()}–${BrewResult.EXT_MAX.roundToInt()} %, " +
+                "strength (TDS) ${BrewResult.TDS_MIN}–${BrewResult.TDS_MAX} %. " +
+                "Extraction is computed as TDS × cup weight ÷ dose; do not recompute it. " +
+                "The measured numbers decide the correction; the taste note only chooses between options " +
+                "that go the same way, or decides when the numbers are inside the target box. " +
+                (need?.let { "REQUIRED by the measurement: ${it.instruction}. Your one change must do this." }
+                    ?: "The measurement is inside the target box: let the taste note choose the change, or none.")
+        } else {
+            "There is no refractometer reading. Judge from the taste note, the rating and the brew time only."
+        }
 
         val earlier = history
             .filter { it.id != log.id && it.createdAt < log.createdAt }
@@ -44,16 +58,20 @@ object BrewFeedbackClient {
 
         val prompt = """
             You are a filter-coffee brewing coach. Suggest exactly ONE change for the next brew of the same beans.
-            Targets: extraction ${BrewResult.EXT_MIN.roundToInt()}–${BrewResult.EXT_MAX.roundToInt()} %, strength (TDS) ${BrewResult.TDS_MIN}–${BrewResult.TDS_MAX} %.
-            When the taste note and the numbers disagree, the taste note wins.
-            Rules: a grind change is on the same grinder, in its own unit (steps, clicks, or dial), by a small amount.
-            Use grind for extraction and for bitter or sour finishes; use ratio for strength; change temperature only by 1–2 °C.
-            Do not repeat a change that an earlier brew already tried unless the numbers say it went the wrong way.
-            Extraction is computed as TDS × cup weight ÷ dose; do not recompute it.
+            $measureLines
+            Reading the cup: under-extracted (sour, sharp, thin, hollow) → finer grind, or hotter water, or a shorter ratio.
+            Over-extracted (bitter, astringent, dry, harsh) → coarser grind, or cooler water, or a longer ratio.
+            Weak or watery → shorter ratio. Too strong or heavy → longer ratio.
+            Bitter and sour together → uneven extraction: change "pour", not the recipe numbers.
+            Balanced or just right → change "none": it is the reference recipe for these beans.
+            Rules: grind and temperature move extraction; ratio moves intensity. Change one thing only.
+            A grind change is on the same grinder, in its own unit (steps, clicks, or dial), by a small amount.
+            Change temperature only by 1–2 °C.
+            Do not repeat a change that an earlier brew already tried unless the result says it went the wrong way.
 
             This brew:
             ${describe(log, techniqueName, withAdvice = false)}
-            Extraction: ${one(ext)} %.
+            ${ext?.let { "Extraction: ${one(it)} %." } ?: "Extraction: not measured."}
             ${GrindBridge.scaleHint(log.grinderName)?.let { "Grinder scale: $it. A grind \"to\" value must be on these marks." }.orEmpty()}
 
             Earlier brews of these beans, newest first:
@@ -77,6 +95,14 @@ object BrewFeedbackClient {
         if (change != "none" && to.isBlank()) {
             return FeedbackOutcome(null, "OpenAI named a change but no new value.")
         }
+        // A reading is binding: an answer that goes the other way is not shown.
+        if (need != null && !obeys(need, change, from, to)) {
+            return FeedbackOutcome(
+                null,
+                "OpenAI's change ($change ${from.ifBlank { "?" }} → ${to.ifBlank { "?" }}) went against the measurement, " +
+                    "which needs to ${need.instruction.substringBefore(":")}; the measured rule was used."
+            )
+        }
 
         val head = if (change == "none") {
             "None: keep this recipe"
@@ -90,6 +116,29 @@ object BrewFeedbackClient {
             if (expect.isNotBlank()) add("Expect: $expect")
         }.joinToString("\n")
         return FeedbackOutcome(text, null)
+    }
+
+    /**
+     * Does the change go the way the measurement requires? Grind numbers grow
+     * coarser on every grinder in the app (clicks, steps and dials alike).
+     */
+    private fun obeys(need: BrewResult.Need, change: String, from: String, to: String): Boolean {
+        val ratio = change == "ratio"
+        val a = firstNumber(from, last = ratio) ?: return false
+        val b = firstNumber(to, last = ratio) ?: return false
+        return when (need) {
+            BrewResult.Need.LESS_EXTRACTION -> (change == "grind" && b > a) || (change == "temperature" && b < a)
+            BrewResult.Need.MORE_EXTRACTION -> (change == "grind" && b < a) || (change == "temperature" && b > a)
+            BrewResult.Need.LONGER_RATIO -> ratio && b > a
+            BrewResult.Need.SHORTER_RATIO -> ratio && b < a
+        }
+    }
+
+    /** First number in "7.0 dial" or "93 °C"; the last one in "1:16" (the water side). */
+    private fun firstNumber(text: String, last: Boolean): Double? {
+        val numbers = Regex("""\d+(?:[.,]\d+)?""").findAll(text).map { it.value.replace(',', '.') }.toList()
+        val pick = if (last) numbers.lastOrNull() else numbers.firstOrNull()
+        return pick?.toDoubleOrNull()
     }
 
     private fun describe(log: BrewLog, techniqueName: String, withAdvice: Boolean): String {

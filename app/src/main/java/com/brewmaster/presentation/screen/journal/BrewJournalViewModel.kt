@@ -38,7 +38,9 @@ data class BrewJournalUiState(
     /** Entries waiting for next-brew advice. */
     val adviceLoading: Set<Int> = emptySet(),
     /** Why OpenAI gave no advice for an entry, when the on-device rule was used instead. */
-    val adviceFallbackReason: Map<Int, String> = emptyMap()
+    val adviceFallbackReason: Map<Int, String> = emptyMap(),
+    /** Show only this bean's brews, oldest change first to read: its calibration. Null shows all. */
+    val beanFilter: String? = null
 ) {
     val averageRating: Double?
         get() = logs.takeIf { it.isNotEmpty() }?.map { it.rating }?.average()
@@ -128,6 +130,10 @@ class BrewJournalViewModel @Inject constructor(
 
     // ------------------------------------------------------------ refractometer result
 
+    fun setBeanFilter(name: String?) {
+        _uiState.update { it.copy(beanFilter = name?.takeIf { n -> n.isNotBlank() }) }
+    }
+
     fun openResult(log: BrewLog) {
         _uiState.update { it.copy(resultFor = log) }
     }
@@ -139,8 +145,8 @@ class BrewJournalViewModel @Inject constructor(
     /** Saves the result and the corrected details. Old advice is cleared: it was for the old numbers. */
     fun saveResult(
         log: BrewLog,
-        tds: Double,
-        beverageWeight: Double,
+        tds: Double?,
+        beverageWeight: Double?,
         tempUsed: Int?,
         grinderName: String?,
         grinderSetting: String?,
@@ -170,8 +176,12 @@ class BrewJournalViewModel @Inject constructor(
      * when there is no key or the call fails, with the reason shown on the card.
      */
     fun askNextBrew(log: BrewLog) {
-        if (log.extractionPercent == null) return
         val state = _uiState.value
+        // A TDS reading or a taste note is enough: calibration works by taste alone too.
+        if (log.extractionPercent == null && log.notes.isNullOrBlank()) {
+            _uiState.update { it.copy(adviceFallbackReason = it.adviceFallbackReason + (log.id to "Add how the cup tasted (or a TDS reading) first.")) }
+            return
+        }
         if (log.id in state.adviceLoading) return
         val key = AiKeyStore.read(context)
         val names = state.techniqueNames
@@ -191,7 +201,13 @@ class BrewJournalViewModel @Inject constructor(
                     BrewFeedbackClient.nextBrew(key, log, techniqueName, history, names)
                 }
             }
-            val text = outcome.advice ?: BrewResult.localAdvice(log)?.let { "On-device · $it" }
+            val text = (outcome.advice ?: BrewResult.localAdvice(log)?.let { "On-device · $it" })
+                ?.let { "$it\n${BrewResult.basis(log)}" }
+            if (text == null && outcome.error != null) {
+                // Neither OpenAI nor the taste rules had an answer: say why on the card.
+                _uiState.update { it.copy(adviceLoading = it.adviceLoading - log.id, adviceFallbackReason = it.adviceFallbackReason + (log.id to outcome.error)) }
+                return@launch
+            }
             if (text != null) saveBrewResultUseCase.saveAdvice(log.id, text)
             _uiState.update {
                 val reasons = if (outcome.advice == null && outcome.error != null) {

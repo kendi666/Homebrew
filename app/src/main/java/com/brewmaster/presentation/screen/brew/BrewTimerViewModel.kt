@@ -294,7 +294,9 @@ class BrewTimerViewModel @Inject constructor(
         return brewCoachUseCase(
             elapsedSec = state.elapsedSeconds,
             targetSec = state.calculation?.totalBrewTimeSec ?: 0,
-            symptom = symptom
+            symptom = symptom,
+            grinderName = state.calculation?.grinderName,
+            grinderSetting = state.calculation?.grinderSetting
         )
     }
 

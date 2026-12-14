@@ -83,7 +83,7 @@ fun TroubleshootScreen(
                     modifier = Modifier.padding(vertical = 12.dp)
                 )
             }
-            items(BrewSymptom.entries.toList(), key = { it.name }) { symptom ->
+            items(BrewSymptom.entries.filter { it.isProblem }, key = { it.name }) { symptom ->
                 SymptomCard(
                     symptom = symptom,
                     isExpanded = expanded == symptom,

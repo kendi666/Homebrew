@@ -11,8 +11,20 @@ enum class BrewSymptom(
     val label: String,
     val emoji: String,
     val diagnosis: String,
-    val fixes: List<String>
+    val fixes: List<String>,
+    /** False for the one result that needs no fixing. */
+    val isProblem: Boolean = true
 ) {
+    BALANCED(
+        label = "Balanced / just right",
+        emoji = "✅",
+        diagnosis = "Sweet, pleasant acidity, the right body and a clean finish: dialed in.",
+        fixes = listOf(
+            "Keep this recipe: it is your reference for these beans",
+            "To explore, change only one thing at a time (for example ±1 °C)"
+        ),
+        isProblem = false
+    ),
     SOUR(
         label = "Too sour / sharp",
         emoji = "🍋",
