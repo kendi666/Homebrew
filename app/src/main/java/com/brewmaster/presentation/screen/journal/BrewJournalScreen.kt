@@ -60,6 +60,7 @@ import com.brewmaster.data.GearStore
 import com.brewmaster.domain.coach.BrewResult
 import com.brewmaster.domain.coach.Calibration
 import com.brewmaster.domain.gear.Drippers
+import com.brewmaster.domain.gear.Waters
 import com.brewmaster.domain.roast.EZ_GRINDERS
 import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.domain.model.BrewLog
@@ -218,6 +219,7 @@ fun BrewJournalScreen(
     state.resultFor?.let { target ->
         BrewResultDialog(
             log = target,
+            roasterNotes = viewModel.roasterNotes(target),
             onDismiss = viewModel::dismissResult,
             onSave = viewModel::saveResult
         )
@@ -295,6 +297,7 @@ private fun BrewLogCard(
                 text = "$techniqueLabel · ${log.coffeeWeight}g · 1:${formatRatio(log.ratio)} · ${log.grindSize.label}" +
                     (if (log.isIce) " · Iced" else "") +
                     log.dripper?.let { " · $it" }.orEmpty() +
+                    log.water?.let { " · $it" }.orEmpty() +
                     log.grinderSetting?.let { dial -> " · ${log.grinderName?.let { "$it " }.orEmpty()}$dial" }.orEmpty() +
                     log.brewTimeSec?.let { sec -> " · %d:%02d".format(sec / 60, sec % 60) }.orEmpty(),
                 style = MaterialTheme.typography.bodyMedium,
@@ -452,6 +455,7 @@ private fun ResultSection(
 @Composable
 private fun BrewResultDialog(
     log: BrewLog,
+    roasterNotes: List<String>,
     onDismiss: () -> Unit,
     onSave: (
         log: BrewLog,
@@ -462,7 +466,8 @@ private fun BrewResultDialog(
         grinderSetting: String?,
         brewTimeSec: Int?,
         notes: String?,
-        dripper: String?
+        dripper: String?,
+        water: String?
     ) -> Unit
 ) {
     val estimate = BrewResult.estimatedBeverage(log)
@@ -473,6 +478,11 @@ private fun BrewResultDialog(
             .let { names -> if (log.dripper != null && log.dripper !in names) names + log.dripper else names }
     }
     var dripperText by remember(log.id) { mutableStateOf(log.dripper.orEmpty()) }
+    val waterOptions = remember {
+        (Waters.ALL + listOfNotNull(GearStore.water(context))).map { it.name }.distinct()
+            .let { names -> if (log.water != null && log.water !in names) names + log.water else names }
+    }
+    var waterText by remember(log.id) { mutableStateOf(log.water.orEmpty()) }
     var tdsText by remember(log.id) { mutableStateOf(log.tds?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()) }
     var cupText by remember(log.id) { mutableStateOf(log.beverageWeight?.let { BrewResult.one(it) }.orEmpty()) }
     var tempText by remember(log.id) { mutableStateOf(log.tempUsed?.toString().orEmpty()) }
@@ -585,6 +595,13 @@ private fun BrewResultDialog(
                     onSelect = { dripperText = if (dripperText == it) "" else it }
                 )
                 Spacer(Modifier.height(10.dp))
+                FieldLabel("Water")
+                ChipFlowRow(
+                    options = waterOptions.map { it to it },
+                    selectedKey = waterText,
+                    onSelect = { waterText = if (waterText == it) "" else it }
+                )
+                Spacer(Modifier.height(10.dp))
                 FieldLabel("Grinder")
                 val chosen = GrindBridge.optionFor(grinderText)?.label
                 ChipFlowRow(
@@ -625,6 +642,20 @@ private fun BrewResultDialog(
                     selectedKey = tasteLabel.orEmpty(),
                     onSelect = { picked -> notesText = withTaste(notesText, tasteLabel, picked) }
                 )
+                if (roasterNotes.isNotEmpty()) {
+                    // The roaster's notes are the target: tick the ones that came through.
+                    Spacer(Modifier.height(6.dp))
+                    FieldLabel("Roaster's notes you tasted")
+                    val tasted = tastedNotesIn(notesText, roasterNotes)
+                    ChipFlowRow(
+                        options = roasterNotes.map { it to it },
+                        selectedKeys = tasted,
+                        onSelect = { note ->
+                            val next = if (note in tasted) tasted - note else tasted + note
+                            notesText = withNotesResult(notesText, roasterNotes, next)
+                        }
+                    )
+                }
                 OutlinedTextField(
                     value = notesText,
                     onValueChange = { notesText = it },
@@ -650,7 +681,8 @@ private fun BrewResultDialog(
                             settingText,
                             parseTime(timeText) ?: log.brewTimeSec,
                             notesText,
-                            dripperText
+                            dripperText,
+                            waterText
                         )
                     }
                 }
@@ -665,6 +697,22 @@ private fun BrewResultDialog(
 }
 
 private fun parseDecimal(text: String): Double? = text.trim().replace(',', '.').toDoubleOrNull()
+
+private val NOTES_RESULT = Regex("""\s*Notes tasted: [^.]*\.( Missed: [^.]*\.)?""")
+
+/** The roaster's notes a saved note says were tasted. */
+private fun tastedNotesIn(notes: String, all: List<String>): Set<String> {
+    val got = Regex("""Notes tasted: ([^.]*)\.""").find(notes)?.groupValues?.get(1) ?: return emptySet()
+    val names = got.split(',').map { it.trim().lowercase(Locale.ROOT) }
+    return all.filter { it.lowercase(Locale.ROOT) in names }.toSet()
+}
+
+/** Replaces the "Notes tasted / Missed" part of a note; none ticked removes it. */
+private fun withNotesResult(notes: String, all: List<String>, tasted: Set<String>): String {
+    val base = notes.replace(NOTES_RESULT, "").trim()
+    val result = com.brewmaster.presentation.component.notesResultText(all, tasted) ?: return base
+    return if (base.isBlank()) result else "$base $result"
+}
 
 /**
  * Puts a taste choice at the start of the note, replacing the previous choice and
@@ -845,7 +893,8 @@ private fun FieldLabel(text: String) {
 @Composable
 private fun ChipFlowRow(
     options: List<Pair<String, String>>,
-    selectedKey: String,
+    selectedKey: String = "",
+    selectedKeys: Set<String> = emptySet(),
     onSelect: (String) -> Unit
 ) {
     androidx.compose.foundation.layout.FlowRow(
@@ -854,7 +903,7 @@ private fun ChipFlowRow(
         modifier = Modifier.padding(top = 4.dp)
     ) {
         options.forEach { (key, label) ->
-            val selected = key == selectedKey
+            val selected = key == selectedKey || key in selectedKeys
             Box(
                 modifier = Modifier
                     .clip(RoundedCornerShape(8.dp))

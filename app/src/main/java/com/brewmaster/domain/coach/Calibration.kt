@@ -71,6 +71,9 @@ object Calibration {
             out += "dose ${one(previous.coffeeWeight)} → ${one(log.coffeeWeight)} g"
         }
         if (previous.isIce != log.isIce) out += if (log.isIce) "hot → iced" else "iced → hot"
+        if (previous.water != null && log.water != null && !previous.water.equals(log.water, ignoreCase = true)) {
+            out += "water ${previous.water} → ${log.water}"
+        }
         return out
     }
 

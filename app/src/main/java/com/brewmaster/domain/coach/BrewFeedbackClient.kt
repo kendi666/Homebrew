@@ -3,6 +3,7 @@ package com.brewmaster.domain.coach
 import com.brewmaster.domain.ai.OpenAiChat
 import com.brewmaster.domain.model.BrewLog
 import com.brewmaster.domain.gear.Drippers
+import com.brewmaster.domain.gear.Waters
 import com.brewmaster.domain.roast.GrindBridge
 import java.util.Locale
 import kotlin.math.roundToInt
@@ -64,6 +65,12 @@ object BrewFeedbackClient {
             Weak or watery → shorter ratio. Too strong or heavy → longer ratio.
             Bitter and sour together → uneven extraction: change "pour", not the recipe numbers.
             Balanced or just right → change "none": it is the reference recipe for these beans.
+            ${if (log.notes.orEmpty().contains("Notes tasted:")) """
+            The note lists which of the roaster's tasting notes came through and which were missed. Aim the one change at the missed notes:
+            missing bright, fruit or floral notes with a dry, bitter or dull finish → over-extraction (coarser or cooler);
+            missing sweetness, body or the darker notes (chocolate, tea, caramel) with a sharp or thin cup → under-extraction (finer or hotter);
+            notes present but faint → strength (shorter ratio).
+            """.trimIndent() else ""}
             Rules: grind and temperature move extraction; ratio moves intensity. Change one thing only.
             A grind change is on the same grinder, in its own unit (steps, clicks, or dial), by a small amount.
             Change temperature only by 1–2 °C.
@@ -141,6 +148,9 @@ object BrewFeedbackClient {
         return pick?.toDoubleOrNull()
     }
 
+    /** One line about a journal entry, for any prompt. */
+    fun describeBrew(log: BrewLog, techniqueName: String): String = describe(log, techniqueName, withAdvice = true)
+
     private fun describe(log: BrewLog, techniqueName: String, withAdvice: Boolean): String {
         val parts = mutableListOf<String>()
         parts += "beans ${log.beanName}"
@@ -148,6 +158,7 @@ object BrewFeedbackClient {
         parts += "dose ${one(log.coffeeWeight)} g, water ${log.waterWeight.roundToInt()} g (1:${one(log.ratio)})"
         if (log.isIce) parts += "iced"
         log.dripper?.let { name -> parts += "dripper ${Drippers.byName(name)?.describe() ?: name}" }
+        log.water?.let { name -> parts += "water ${Waters.byName(name)?.describe() ?: name}" }
         log.tempUsed?.let { parts += "kettle $it °C" }
         log.grinderSetting?.takeIf { it.isNotBlank() }?.let { setting ->
             parts += "grinder ${log.grinderName ?: "unknown"} at $setting"

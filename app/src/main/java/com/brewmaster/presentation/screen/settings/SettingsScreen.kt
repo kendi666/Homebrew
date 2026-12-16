@@ -21,6 +21,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -40,8 +42,13 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.brewmaster.data.AiKeyStore
 import com.brewmaster.data.GearStore
+import com.brewmaster.domain.ai.OpenAiChat
 import com.brewmaster.domain.gear.DripperType
 import com.brewmaster.domain.gear.Drippers
+import com.brewmaster.domain.gear.Waters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -51,6 +58,12 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
     var saved by remember { mutableStateOf(false) }
     var visible by remember { mutableStateOf(false) }
     var ownedDrippers by remember { mutableStateOf(GearStore.drippers(context).map { it.id }.toSet()) }
+    var waterId by remember { mutableStateOf(GearStore.waterId(context)) }
+    var modelText by remember { mutableStateOf(AiKeyStore.model(context)) }
+    var modelResult by remember { mutableStateOf("") }
+    var testing by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    var ppmText by remember { mutableStateOf(GearStore.customPpm(context)?.toString().orEmpty()) }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -118,6 +131,70 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 Text("Saved on this phone.", color = MaterialTheme.colorScheme.primary)
             }
 
+            // The model is a field in each request, so any model the key's account can use works.
+            Spacer(Modifier.height(28.dp))
+            Text("AI model", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Which OpenAI model answers Ez Brew and the journal. Bigger models reason better about beans and " +
+                    "methods but cost more per call (Ez Brew makes 1–3 calls per brew). The photo steps need a model " +
+                    "that accepts images. Tap Test to see whether your key can use it.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                OpenAiChat.SUGGESTED_MODELS.forEach { name ->
+                    FilterChip(
+                        selected = modelText.trim() == name,
+                        onClick = {
+                            modelText = name
+                            modelResult = ""
+                            AiKeyStore.writeModel(context, name)
+                        },
+                        label = { Text(if (name == OpenAiChat.DEFAULT_MODEL) "$name · default" else name) }
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = modelText,
+                onValueChange = {
+                    modelText = it
+                    modelResult = ""
+                    AiKeyStore.writeModel(context, it)
+                },
+                label = { Text("Model name (as in OpenAI's model list)") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                enabled = !testing && key.isNotBlank(),
+                onClick = {
+                    testing = true
+                    modelResult = ""
+                    val keyNow = key.trim()
+                    scope.launch {
+                        AiKeyStore.read(context)
+                        modelResult = withContext(Dispatchers.IO) { OpenAiChat.test(keyNow) }
+                        testing = false
+                    }
+                }
+            ) {
+                Text(if (testing) "Testing…" else "Test this model")
+            }
+            if (modelResult.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = modelResult,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (modelResult.startsWith("OK")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
+                )
+            }
+
             // My gear: the drippers Ez Brew may pick a recipe for. Saved as soon as one is tapped.
             Spacer(Modifier.height(28.dp))
             Text("My gear · drippers", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -146,6 +223,54 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                         )
                     }
                 }
+            }
+
+            // My gear: the water usually brewed with. Ez Brew starts from it and the AI is told its minerals.
+            Spacer(Modifier.height(28.dp))
+            Text("My gear · water", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = "Minerals in the water change extraction: very soft water tastes flat, very hard water mutes acidity. " +
+                    "Numbers are maker claims or published readings (SCA target 150 ppm, range 75–250).",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(8.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Waters.ALL.forEach { water ->
+                    FilterChip(
+                        selected = waterId == water.id,
+                        onClick = {
+                            waterId = if (waterId == water.id) null else water.id
+                            GearStore.setWater(context, waterId)
+                        },
+                        label = { Text("${water.name} · ${water.ppmText}") }
+                    )
+                }
+                FilterChip(
+                    selected = waterId == Waters.CUSTOM_ID,
+                    onClick = {
+                        waterId = if (waterId == Waters.CUSTOM_ID) null else Waters.CUSTOM_ID
+                        GearStore.setWater(context, waterId, ppmText.toIntOrNull())
+                    },
+                    label = { Text("I know my ppm") }
+                )
+            }
+            if (waterId == Waters.CUSTOM_ID) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = ppmText,
+                    onValueChange = { text ->
+                        ppmText = text.filter { it.isDigit() }.take(4)
+                        ppmText.toIntOrNull()?.let { GearStore.setWater(context, Waters.CUSTOM_ID, it) }
+                    },
+                    label = { Text("Water TDS (ppm)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }

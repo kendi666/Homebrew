@@ -22,7 +22,7 @@ interface BrewLogDao {
     @Query(
         "UPDATE brew_logs SET tds = :tds, beverage_weight = :beverageWeight, " +
             "grinder_name = :grinderName, grinder_setting = :grinderSetting, " +
-            "brew_time_sec = :brewTimeSec, temp_used = :tempUsed, notes = :notes, dripper = :dripper, " +
+            "brew_time_sec = :brewTimeSec, temp_used = :tempUsed, notes = :notes, dripper = :dripper, water = :water, " +
             "next_brew_advice = NULL WHERE id = :id"
     )
     suspend fun updateResult(
@@ -34,7 +34,8 @@ interface BrewLogDao {
         brewTimeSec: Int?,
         tempUsed: Int?,
         notes: String?,
-        dripper: String?
+        dripper: String?,
+        water: String?
     )
 
     @Query("UPDATE brew_logs SET next_brew_advice = :advice WHERE id = :id")

@@ -17,9 +17,12 @@ data class BrewCalculation(
     val processNote: String? = null,
     val targetProfile: TargetProfile = TargetProfile.BALANCED,
     val beanName: String? = null,
+    /** The roaster's tasting notes for the bean, for the after-brew check. */
+    val tastingNotes: String? = null,
     /** Filled by the dashboard so a journal entry can say what was brewed. */
     val processId: Int = 0,
     val grinderName: String? = null,
     val grinderSetting: String? = null,
-    val dripperName: String? = null
+    val dripperName: String? = null,
+    val waterName: String? = null
 )

@@ -45,14 +45,19 @@ fun PostBrewCoachOverlay(
     /** The recipe's range, shown as the starting point for the real kettle temperature. */
     recipeTempMin: Int,
     recipeTempMax: Int,
+    /** The roaster's tasting notes, one by one, to tick off what came through. Empty when unknown. */
+    tastingNotes: List<String> = emptyList(),
     /**
      * [rating] is 1–5 when the cup should go to the journal, else null.
      * [kettleTemp] is the temperature the water really was, as set here.
+     * [notesResult] is "Notes tasted: … Missed: …" once any note was ticked, else null.
      */
-    onDone: (rating: Int?, symptom: BrewSymptom?, kettleTemp: Int) -> Unit
+    onDone: (rating: Int?, symptom: BrewSymptom?, kettleTemp: Int, notesResult: String?) -> Unit
 ) {
     var selected by remember { mutableStateOf<BrewSymptom?>(null) }
     var rating by remember { mutableStateOf<Int?>(null) }
+    var tasted by remember { mutableStateOf<Set<String>>(emptySet()) }
+    fun notesResult(): String? = notesResultText(tastingNotes, tasted)
     var kettleTemp by remember { mutableStateOf(((recipeTempMin + recipeTempMax) / 2).coerceIn(70, 100)) }
     val advice = remember(selected, elapsedSec, targetSec) { adviceFor(selected) }
 
@@ -106,6 +111,43 @@ fun PostBrewCoachOverlay(
                     }
                     if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
                 }
+            }
+
+            if (tastingNotes.isNotEmpty()) {
+                // The roaster's notes are the target: which of them came through?
+                Text(
+                    text = "Roaster's notes: tap the ones you tasted",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(top = 4.dp, bottom = 6.dp)
+                )
+                tastingNotes.chunked(2).forEach { rowItems ->
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                    ) {
+                        rowItems.forEach { note ->
+                            val got = note in tasted
+                            Surface(
+                                onClick = { tasted = if (got) tasted - note else tasted + note },
+                                shape = RoundedCornerShape(12.dp),
+                                color = DarkCard,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text(
+                                    text = (if (got) "✓ " else "") + note,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (got) LimeGreen else TextPrimary,
+                                    modifier = Modifier.padding(10.dp)
+                                )
+                            }
+                        }
+                        if (rowItems.size == 1) Spacer(modifier = Modifier.weight(1f))
+                    }
+                }
+                notesResult()?.let { Text(text = it, style = MaterialTheme.typography.bodySmall, color = TextSecondary) }
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -209,7 +251,7 @@ fun PostBrewCoachOverlay(
             Spacer(modifier = Modifier.height(16.dp))
 
             Button(
-                onClick = { onDone(rating, selected, kettleTemp) },
+                onClick = { onDone(rating, selected, kettleTemp, notesResult()) },
                 colors = ButtonDefaults.buttonColors(
                     containerColor = LimeGreen,
                     contentColor = DarkBackground
@@ -228,7 +270,7 @@ fun PostBrewCoachOverlay(
                 color = TextSecondary,
                 modifier = Modifier
                     .padding(top = 12.dp)
-                    .clickable { onDone(null, null, kettleTemp) }
+                    .clickable { onDone(null, null, kettleTemp, null) }
                     .padding(8.dp)
             )
         }
@@ -236,3 +278,17 @@ fun PostBrewCoachOverlay(
 }
 
 private fun formatTime(sec: Int): String = "%d:%02d".format(sec / 60, sec % 60)
+
+/**
+ * "Notes tasted: a, b. Missed: c." once any note is ticked; null when none is, so
+ * a skipped check is not recorded as "missed everything".
+ */
+fun notesResultText(all: List<String>, tasted: Set<String>): String? {
+    if (all.isEmpty() || tasted.isEmpty()) return null
+    val got = all.filter { it in tasted }
+    val missed = all.filter { it !in tasted }
+    return buildString {
+        append("Notes tasted: ${got.joinToString(", ")}.")
+        if (missed.isNotEmpty()) append(" Missed: ${missed.joinToString(", ")}.")
+    }
+}

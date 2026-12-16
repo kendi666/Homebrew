@@ -11,6 +11,10 @@ import com.brewmaster.domain.model.BrewLog
 import com.brewmaster.domain.model.BrewTechnique
 import com.brewmaster.domain.model.GrindSize
 import com.brewmaster.domain.usecase.DeleteBrewLogUseCase
+import com.brewmaster.domain.coach.Calibration
+import com.brewmaster.domain.model.CoffeeBean
+import com.brewmaster.domain.roast.BeanInfo
+import com.brewmaster.domain.usecase.GetBeansUseCase
 import com.brewmaster.domain.usecase.GetBrewLogsUseCase
 import com.brewmaster.domain.usecase.GetTechniquesUseCase
 import com.brewmaster.domain.usecase.SaveBrewLogUseCase
@@ -28,6 +32,8 @@ import javax.inject.Inject
 
 data class BrewJournalUiState(
     val logs: List<BrewLog> = emptyList(),
+    /** Saved beans, for the roaster's tasting notes of an entry. */
+    val beans: List<CoffeeBean> = emptyList(),
     val isLoading: Boolean = true,
     val techniques: List<BrewTechnique> = emptyList(),
     val techniqueNames: Map<String, String> = emptyMap(),
@@ -53,11 +59,22 @@ class BrewJournalViewModel @Inject constructor(
     private val getBrewLogsUseCase: GetBrewLogsUseCase,
     private val saveBrewLogUseCase: SaveBrewLogUseCase,
     private val deleteBrewLogUseCase: DeleteBrewLogUseCase,
-    private val getTechniquesUseCase: GetTechniquesUseCase
+    private val getTechniquesUseCase: GetTechniquesUseCase,
+    getBeans: GetBeansUseCase
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(BrewJournalUiState())
     val uiState: StateFlow<BrewJournalUiState> = _uiState.asStateFlow()
+
+    init {
+        viewModelScope.launch { getBeans().collect { beans -> _uiState.update { it.copy(beans = beans) } } }
+    }
+
+    /** The roaster's tasting notes for an entry's bean, one by one. Empty when unknown. */
+    fun roasterNotes(log: BrewLog): List<String> {
+        val bean = _uiState.value.beans.firstOrNull { Calibration.sameBean(log, it.name) } ?: return emptyList()
+        return BeanInfo.splitNotes(BeanInfo.tastingNotesFrom(bean.notes))
+    }
 
     init {
         val techniques = getTechniquesUseCase()
@@ -152,10 +169,12 @@ class BrewJournalViewModel @Inject constructor(
         grinderSetting: String?,
         brewTimeSec: Int?,
         notes: String?,
-        dripper: String?
+        dripper: String?,
+        water: String?
     ) {
         val updated = log.copy(
             dripper = dripper?.trim()?.ifBlank { null },
+            water = water?.trim()?.ifBlank { null },
             tds = tds,
             beverageWeight = beverageWeight,
             tempUsed = tempUsed,

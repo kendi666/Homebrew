@@ -125,9 +125,24 @@ data class BeanInfo(
             process = bean.processName,
             presetName = bean.processName,
             roastLevel = bean.roastLevel,
-            tastingNotes = bean.notes.orEmpty(),
+            tastingNotes = tastingNotesFrom(bean.notes),
             savedId = bean.id
         )
+
+        /**
+         * The roaster's tasting notes inside a saved bean's notes. Ez Brew saves
+         * "Variety: … · Process: … · <notes> · Roasted …"; a bean typed in the cheat
+         * sheet has free text, which is read as the notes.
+         */
+        fun tastingNotesFrom(notes: String?): String =
+            notes.orEmpty().split(" · ")
+                .map { it.trim() }
+                .filterNot { it.isBlank() || it.startsWith("Variety:") || it.startsWith("Process:") || it.startsWith("Roasted ") }
+                .joinToString(", ")
+
+        /** "Candied Peach, Pink Grapefruit" → the notes one by one. */
+        fun splitNotes(notes: String?): List<String> =
+            notes.orEmpty().split(',', ';', '·', '/').map { it.trim() }.filter { it.isNotBlank() }.distinct()
 
         /**
          * The app's process preset that best fits free text from a bag. Fermented

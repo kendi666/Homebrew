@@ -57,7 +57,10 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.roast.BeanInfo
 import com.brewmaster.domain.roast.EZ_GRINDERS
+import com.brewmaster.domain.roast.EzBrewClient
+import com.brewmaster.domain.roast.EzPlan
 import com.brewmaster.domain.roast.EzTaste
+import com.brewmaster.domain.gear.BrewStyle
 import com.brewmaster.domain.gear.DripperType
 import com.brewmaster.domain.roast.GrindBridge
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
@@ -178,6 +181,7 @@ private fun BeanStep(vm: EzBrewViewModel, onScan: () -> Unit) {
                 preset?.let { "Process preset: ${it.processName} · ${it.tempMin}–${it.tempMax} °C · ${it.extractionNote}" }
                     ?: "No process preset matches; the recipe still uses the process text."
             )
+            JournalSummary(vm)
         }
     }
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -306,6 +310,30 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
         FilterChip(selected = vm.manual, onClick = { vm.chooseManual(true) }, label = { Text("Manual") })
         FilterChip(selected = !vm.manual, onClick = { vm.chooseManual(false) }, label = { Text("Espresso") })
     }
+
+    Label("Dose")
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(
+            "−",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.clickable { vm.changeDose(-0.5) }.padding(horizontal = 18.dp, vertical = 4.dp)
+        )
+        Text("${grams(vm.dose)} g", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold)
+        Text(
+            "+",
+            style = MaterialTheme.typography.headlineMedium,
+            modifier = Modifier.clickable { vm.changeDose(0.5) }.padding(horizontal = 18.dp, vertical = 4.dp)
+        )
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(12.0, 15.0, 18.0, 20.0).forEach { preset ->
+            FilterChip(selected = vm.dose == preset, onClick = { vm.chooseDose(preset) }, label = { Text("${grams(preset)} g") })
+        }
+    }
+    vm.dripper?.takeIf { vm.manual }?.let { dripper ->
+        dripper.doseWarning(vm.dose)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            ?: dripper.doseText?.let { Hint("${dripper.name} is made for $it.") }
+    }
     if (!vm.manual) Hint("Espresso gives a grind, ratio and temperature. The brew screen runs manual methods only.")
 
     if (vm.manual) {
@@ -325,7 +353,37 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
             vm.dripper?.let { "${it.type.label} · ${it.flow.label.lowercase(Locale.US)} flow. Only methods it can brew are suggested." }
                 ?: "No dripper chosen: any method may be suggested."
         )
+
+        // Percolation or immersion first; the AI then picks a method of that style only.
+        Label("Brew style")
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            vm.styles.forEach { option ->
+                FilterChip(selected = vm.style == option, onClick = { vm.chooseStyle(option) }, label = { Text(option.label) })
+            }
+        }
+        Hint(
+            if (vm.styles.size == 1) "${vm.dripper?.name ?: "This dripper"} brews ${vm.style.label.lowercase(Locale.US)} only."
+            else when (vm.style) {
+                BrewStyle.PERCOLATION -> "Water flows through the bed the whole time (pour-over methods)."
+                BrewStyle.IMMERSION -> "The coffee steeps with the outlet closed, then drains (Switch-style methods)."
+            }
+        )
     }
+
+    Label("Water")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        vm.waterOptions.forEach { option ->
+            FilterChip(
+                selected = vm.water == option,
+                onClick = { vm.chooseWater(option) },
+                label = { Text("${option.name} · ${option.ppmText}") }
+            )
+        }
+    }
+    Hint(
+        vm.water?.let { "Its minerals go to the AI: they shift temperature, grind and ratio. Set your usual water in Settings → My gear." }
+            ?: "No water chosen. Set your usual water in Settings → My gear."
+    )
 
     Label("Water temperature")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -407,18 +465,26 @@ private fun RecipeStep(vm: EzBrewViewModel) {
     val plan = vm.plan
     val grind = vm.grind
     Title("Recipe")
+    if (vm.loadingPlan) {
+        Hint("Refitting the recipe for ${EzBrewClient.methodName(vm.chosenMethod) ?: "the AI's choice"}…")
+        CircularProgressIndicator()
+        MethodPicker(vm)
+        return
+    }
     if (plan == null || grind == null) {
         Text("Go back and pick a grinder first.")
         return
     }
     if (plan.fromDevice) Hint("Using the on-device recipe. ${vm.planFailure}")
+    if (plan.fromJournal) Hint("Your reference brew from the journal, repeated as it was.")
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(plan.methodName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
             Text("${plan.tempMin}–${plan.tempMax} °C")
-            Text(ratioText(plan.ratio, plan.espresso))
+            Text(ratioText(plan.ratio, plan.espresso, vm.dose))
             Text("Grind: ${grind.display} on ${vm.grinder?.label}")
-            if (!plan.espresso) vm.dripper?.let { Text("Dripper: ${it.name}") }
+            if (!plan.espresso) vm.dripper?.let { Text("Dripper: ${it.name} · ${vm.style.label.lowercase(Locale.US)}") }
+            vm.water?.let { Text("Water: ${it.name} · ${it.ppmText}") }
             Text("Taste target: ${plan.taste.label}")
             if (vm.tempFixed) Hint("Temperature set by you.")
             vm.bean.clueText()?.let { Hint("Roaster suggested: $it") }
@@ -432,7 +498,96 @@ private fun RecipeStep(vm: EzBrewViewModel) {
         Label("Tip")
         Hint(plan.tip)
     }
+    if (!plan.espresso) {
+        MethodPicker(vm)
+        MethodComparison(vm, plan)
+    }
     NextButton(enabled = true, label = "Next") { vm.nextFromRecipe() }
+}
+
+/** What the journal already knows about these beans: the AI starts from it. */
+@Composable
+private fun JournalSummary(vm: EzBrewViewModel) {
+    val history = vm.beanHistory
+    if (history.isEmpty()) return
+    val reference = vm.reference
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Journal: ${history.size} brew${if (history.size == 1) "" else "s"} of these beans", fontWeight = FontWeight.SemiBold)
+            if (reference != null) {
+                Text(
+                    "✅ Reference: ${vm.techniqueName(reference.techniqueId)} · " +
+                        listOfNotNull(
+                            reference.grinderSetting?.let { "${reference.grinderName ?: "grinder"} $it" },
+                            reference.tempUsed?.let { "$it °C" },
+                            "1:${clicks(reference.ratio)}"
+                        ).joinToString(" · ") + " · ★${reference.rating}"
+                )
+                Hint("The AI starts from this brew, and the recipe step can repeat it as it was.")
+            } else {
+                val last = history.first()
+                Hint(
+                    "Last: ${vm.techniqueName(last.techniqueId)} · ★${last.rating}" +
+                        (last.notes?.lineSequence()?.firstOrNull()?.let { " · $it" } ?: "") +
+                        ". No balanced brew yet; the AI is told what to move away from."
+                )
+            }
+        }
+    }
+}
+
+/** Brew with another method: the AI refits grind, ratio and temperature to it. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun MethodPicker(vm: EzBrewViewModel) {
+    if (!vm.manual) return
+    val options = vm.methodOptions
+    if (options.isEmpty()) return
+    Label("Prefer another method?")
+    Hint("Each method has its own pour pattern and usual ratio (some run short, 1:14–1:15; others long, 1:16–1:18). Pick one and the AI refits the grind, ratio and temperature to it.")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        FilterChip(
+            selected = vm.chosenMethod == null && !vm.usingReference,
+            onClick = { vm.chooseMethod(null) },
+            label = { Text("AI's pick") }
+        )
+        if (vm.referencePlan != null) {
+            FilterChip(
+                selected = vm.usingReference,
+                onClick = { vm.useReference() },
+                label = { Text("✅ My reference brew") }
+            )
+        }
+        options.forEach { option ->
+            FilterChip(
+                selected = vm.chosenMethod == option.id,
+                onClick = { vm.chooseMethod(option.id) },
+                label = { Text("${option.name} · 1:${clicks(option.defaultRatio)}") }
+            )
+        }
+    }
+}
+
+/** What the picked method changed against the AI's own choice, in the grinder's unit. */
+@Composable
+private fun MethodComparison(vm: EzBrewViewModel, plan: EzPlan) {
+    val chosen = vm.chosenMethod ?: return
+    val ai = vm.aiPick ?: return
+    if (ai.methodId == chosen) {
+        Hint("The AI would have picked this method too.")
+        return
+    }
+    val option = vm.grinder ?: return
+    val aiGrind = GrindBridge.convert(ai.c40Clicks, option, false).display
+    val newGrind = GrindBridge.convert(plan.c40Clicks, option, false).display
+    val lines = mutableListOf<String>()
+    if (aiGrind != newGrind) lines += "grind $aiGrind → $newGrind"
+    if (ai.ratio != plan.ratio) lines += "ratio 1:${clicks(ai.ratio)} → 1:${clicks(plan.ratio)}"
+    if (ai.tempMin != plan.tempMin || ai.tempMax != plan.tempMax) {
+        lines += "${ai.tempMin}–${ai.tempMax} → ${plan.tempMin}–${plan.tempMax} °C"
+    }
+    Label("Compared with the AI's pick (${ai.methodName})")
+    Hint(if (lines.isEmpty()) "Same grind, ratio and temperature." else lines.joinToString(" · "))
 }
 
 // ---------------------------------------------------------------- 6. ready
@@ -453,7 +608,7 @@ private fun ReadyStep(
     if (plan.espresso) {
         Title("Your espresso starting point")
         if (beanName.isNotBlank()) Text(beanName, fontWeight = FontWeight.SemiBold)
-        Text("${vm.grinder?.label.orEmpty()} · ${grind.display} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, true)}")
+        Text("${vm.grinder?.label.orEmpty()} · ${grind.display} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, true, vm.dose)}")
         Hint("The brew screen runs manual methods only, so espresso ends here. Dial in from this grind by taste.")
         Button(onClick = onNavigateBack, modifier = Modifier.fillMaxWidth()) { Text("Done", fontWeight = FontWeight.Bold) }
         return
@@ -461,7 +616,7 @@ private fun ReadyStep(
     Title("Ready to Brew?")
     Hint("Opens the brew screen with these choices. You can still change them.")
     if (beanName.isNotBlank()) Text(beanName, fontWeight = FontWeight.SemiBold)
-    Text("${plan.methodName} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, false)} · ${grind.display}")
+    Text("${plan.methodName} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, false, vm.dose)} · ${grind.display}")
     if (!vm.bean.isEmpty && vm.bean.savedId == null) Hint("The beans are saved to your bean list, so the journal can follow them.")
     if (grind.wheelLabel == null) {
         Hint("${vm.grinder?.label.orEmpty()} is set by hand: ${grind.display}. The journal records it.")
@@ -505,11 +660,14 @@ private fun clicks(value: Double): String =
     else String.format(Locale.US, "%.1f", value)
 
 /** "1:16 · 240 g water for 15 g" or "1:2.0 · 36 g out from 18 g". */
-private fun ratioText(ratio: Double, espresso: Boolean): String {
+private fun ratioText(ratio: Double, espresso: Boolean, dose: Double): String {
     val r = String.format(Locale.US, "%.1f", ratio).removeSuffix(".0")
     return if (espresso) {
-        "1:$r · ${(18 * ratio).roundToInt()} g out from 18 g"
+        "1:$r · ${(dose * ratio).roundToInt()} g out from ${grams(dose)} g"
     } else {
-        "1:$r · ${(15 * ratio).roundToInt()} g water for 15 g"
+        "1:$r · ${(dose * ratio).roundToInt()} g water for ${grams(dose)} g"
     }
 }
+
+private fun grams(value: Double): String =
+    if (value == value.roundToInt().toDouble()) value.roundToInt().toString() else String.format(Locale.US, "%.1f", value)

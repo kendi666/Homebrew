@@ -26,7 +26,11 @@ data class BeanBrewStart(
     /** The beans, so the brew screen and the journal carry their name and process. */
     val bean: CoffeeBean? = null,
     /** The dripper chosen in Ez Brew, for the journal. */
-    val dripperName: String? = null
+    val dripperName: String? = null,
+    /** The water chosen in Ez Brew, for the journal. */
+    val waterName: String? = null,
+    /** Coffee dose in g the recipe was worked out for. Null keeps the brew screen's dose. */
+    val dose: Double? = null
 )
 
 object BrewSession {

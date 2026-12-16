@@ -236,7 +236,8 @@ private val brewWaters = listOf(
     WaterTds("Cleo", "<10 ppm", "Below the range."),
     WaterTds("Nestlé Pure Life", "59, 66, 140 ppm", "Three meter readings."),
     WaterTds("Aqua", "63, 112, 162 ppm", "19 springs. Three readings."),
-    WaterTds("Le Minerale", "173, 299, 388 ppm", "Three readings. 299 and 388 are above 250.")
+    WaterTds("Le Minerale", "173, 299, 388 ppm", "Three readings. 299 and 388 are above 250."),
+    WaterTds("Pristine", "207 ppm", "One reading. Inside the range.")
 )
 
 @Composable

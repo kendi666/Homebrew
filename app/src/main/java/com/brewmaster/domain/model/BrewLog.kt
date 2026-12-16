@@ -24,7 +24,9 @@ data class BrewLog(
     /** The last next-brew suggestion for this log, as shown on the card. */
     val nextBrewAdvice: String? = null,
     /** Dripper name from the catalogue ("Hario V60"). */
-    val dripper: String? = null
+    val dripper: String? = null,
+    /** Water name from the catalogue ("Le Minerale", "My water (120 ppm)"). */
+    val water: String? = null
 ) {
     /** Water poured, in g. */
     val waterWeight: Double get() = coffeeWeight * ratio

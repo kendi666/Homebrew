@@ -421,10 +421,11 @@ fun BrewTimerScreen(
                 adviceFor = viewModel::coachAdvice,
                 recipeTempMin = calculation?.tempMin ?: 93,
                 recipeTempMax = calculation?.tempMax ?: 93,
-                onDone = { rating, symptom, kettleTemp ->
+                tastingNotes = com.brewmaster.domain.roast.BeanInfo.splitNotes(calculation?.tastingNotes),
+                onDone = { rating, symptom, kettleTemp, notesResult ->
                     scope.launch {
                         // Save before leaving, so popping the screen cannot cancel the write.
-                        if (rating != null) viewModel.saveToJournal(rating, symptom, kettleTemp)
+                        if (rating != null) viewModel.saveToJournal(rating, symptom, kettleTemp, notesResult)
                         viewModel.dismissCoach()
                         leaveBrew()
                     }

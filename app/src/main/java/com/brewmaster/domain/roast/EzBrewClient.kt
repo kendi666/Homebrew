@@ -1,8 +1,12 @@
 package com.brewmaster.domain.roast
 
 import com.brewmaster.domain.ai.OpenAiChat
+import com.brewmaster.domain.coach.BrewFeedbackClient
+import com.brewmaster.domain.model.BrewLog
+import com.brewmaster.domain.gear.BrewStyle
 import com.brewmaster.domain.gear.Dripper
 import com.brewmaster.domain.gear.Drippers
+import com.brewmaster.domain.gear.Water
 import com.brewmaster.domain.model.CoffeeProcess
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.model.planFor
@@ -69,13 +73,23 @@ data class EzPlan(
     /** One practical tip for the taste target. */
     val tip: String,
     /** True when the on-device map was used instead of the AI. */
-    val fromDevice: Boolean
+    val fromDevice: Boolean,
+    /** True when this is a brew from the journal, repeated as it was. */
+    val fromJournal: Boolean = false
 )
 
 data class EzPlanOutcome(
     val plan: EzPlan?,
     /** Why OpenAI gave no recipe. Null when [plan] came from OpenAI. */
     val error: String?
+)
+
+/** A method the person can pick at the recipe step, with what the AI is told about it. */
+data class MethodChoice(
+    val id: String,
+    val name: String,
+    val focus: String,
+    val defaultRatio: Double
 )
 
 /**
@@ -101,6 +115,14 @@ object EzBrewClient {
         EzTaste.BALANCED to "Keep each pour even and let the bed drain almost flat before the next one.",
         EzTaste.SOUR to "Finish pouring on time and lift the dripper once the bed drains; do not chase the last drops."
     )
+
+    /** The methods this dripper and brew style can run, in the app's order. */
+    fun methodOptions(dripper: Dripper?, style: BrewStyle?): List<MethodChoice> =
+        METHOD_IDS.filter { Drippers.allows(dripper, it, style) }.mapNotNull { id ->
+            methods[id]?.let { MethodChoice(id, it.name, it.focus, it.defaultRatio) }
+        }
+
+    fun methodName(id: String?): String? = id?.let { methods[it]?.name }
 
     // ---------------------------------------------------------------- roast photo
 
@@ -182,8 +204,25 @@ object EzBrewClient {
         preset: CoffeeProcess?,
         dripper: Dripper? = null,
         /** The water temperature the person set (often the roaster's). Null: the AI picks it. */
-        fixedTemp: Int? = null
+        fixedTemp: Int? = null,
+        /** Percolation or immersion, chosen after the dripper. Null: either. */
+        style: BrewStyle? = null,
+        water: Water? = null,
+        /**
+         * A method the person picked at the recipe step. The AI then refits grind,
+         * ratio, temperature and the tip to that method instead of choosing one.
+         */
+        preferredMethodId: String? = null,
+        /** Coffee dose in g. */
+        dose: Double = 15.0,
+        /** Earlier journal brews of these beans, newest first, and the one that tasted balanced. */
+        history: List<BrewLog> = emptyList(),
+        reference: BrewLog? = null,
+        techniqueNames: Map<String, String> = emptyMap()
     ): EzPlanOutcome {
+        val preferred = preferredMethodId
+            ?.takeIf { !espresso && it in methods && Drippers.allows(dripper, it, style) }
+            ?.let { methods.getValue(it) }
         val roastLine = buildString {
             append("Roast class: ${roast.name.lowercase(Locale.US)} (settled; do not change it).")
             if (readsLight) append(" The beans look light in the photo.")
@@ -202,25 +241,48 @@ object EzBrewClient {
         }
         val brewLines = if (espresso) {
             """
-            Brew: espresso.
+            Brew: espresso, dose ${one(dose)} g.
             methodId is "". ratio is drink weight per gram of coffee, between 1.5 and 3.
             $tempLine
             c40Clicks is usually 7–14 for espresso.
             """.trimIndent()
         } else {
-            val list = METHOD_IDS.filter { Drippers.allows(dripper, it) }.mapNotNull { id ->
+            val list = METHOD_IDS.filter { Drippers.allows(dripper, it, style) }.mapNotNull { id ->
                 methods[id]?.let { "$id (${it.name}, usually 1:${one(it.defaultRatio)}, ${it.focus})" }
             }.joinToString("; ")
+            val methodLines = if (preferred != null) {
+                """
+                The person chose the method: ${preferred.id} (${preferred.name}, usually 1:${one(preferred.defaultRatio)}, ${preferred.focus}).
+                methodId must be exactly "${preferred.id}". Do not pick another.
+                Fit everything else to this method: its pour pattern, agitation and usual ratio decide how fine the grind is,
+                how much water, and the temperature. Some methods run short (1:14–1:15) and others long (1:16–1:18 or more);
+                start from this method's usual ratio and move it only for the beans and the taste target.
+                In why, say what you changed for this method compared with the recipe you would have chosen freely.
+                """.trimIndent()
+            } else {
+                """
+                methodId is one of: $list.
+                Choose the method from the beans, the roast, the taste target, the brew style, the water and the dripper's shape and flow.
+                A brand, designer or collaborator name is never a reason to pick a method named after that person.
+                """.trimIndent()
+            }
             val dripperLine = dripper?.let {
                 "Dripper: ${it.describe()}. Pick a method that suits it, and set the grind for its flow " +
                     "(a slower dripper wants a coarser grind than a fast cone for the same brew time)."
             } ?: "Dripper: not given; assume a fast conical dripper like a Hario V60."
+            val styleLine = style?.let { "Brew style: ${it.label} (${it.brief}); the methods below are only that style." }
+                ?: "Brew style: either percolation or immersion."
+            val doseLine = buildString {
+                append("Dose: ${one(dose)} g of coffee.")
+                dripper?.doseWarning(dose)?.let { append(" Note: $it Allow for it in the grind and the pours.") }
+                    ?: append(" A bigger dose makes a deeper bed that drains slower (grind a touch coarser); a small dose the opposite.")
+            }
             """
-            Brew: manual pour-over, about 15 g of coffee.
+            Brew: manual.
+            $doseLine
             $dripperLine
-            methodId is one of: $list.
-            Choose the method from the beans, the roast, the taste target and the dripper's shape and flow.
-            A brand, designer or collaborator name is never a reason to pick a method named after that person.
+            $styleLine
+            $methodLines
             ratio is grams of water per gram of coffee, between 13 and 20 (darker roasts can run longer, toward 1:18–1:20).
             $tempLine
             c40Clicks is usually 18–34 for pour-over.
@@ -230,6 +292,9 @@ object EzBrewClient {
             You are a specialty-coffee brewing advisor. Give ONE starting recipe for these beans.
             $roastLine
             Beans: ${bean.describe()}
+            ${bean.tastingNotes.takeIf { it.isNotBlank() }?.let { "Aim: a cup where the roaster's notes ($it) come through; protect the notes that extraction can lose first (bright fruit and florals go with over-extraction, sweetness and body with under-extraction)." }.orEmpty()}
+            ${waterLine(water)}
+            ${journalLines(history, reference, techniqueNames)}
             $presetLine
             $brewLines
             ${clueLine(bean, fixedTemp)}
@@ -254,9 +319,14 @@ object EzBrewClient {
             return EzPlanOutcome(null, "OpenAI suggested ${trim(clicks)} Comandante clicks, outside ${trim(clickRange.start)}–${trim(clickRange.endInclusive)}.")
         }
 
-        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset, dripper, fixedTemp, bean)
-        val methodId = if (espresso) "" else json.optString("methodId").trim()
-            .takeIf { it in methods && Drippers.allows(dripper, it) } ?: fallback.methodId
+        val fallback = fallbackPlan(roast, readsLight, espresso, taste, preset, dripper, fixedTemp, bean, style, water, preferred?.id)
+        val methodId = when {
+            espresso -> ""
+            // The person's pick is binding, whatever the AI wrote in methodId.
+            preferred != null -> preferred.id
+            else -> json.optString("methodId").trim()
+                .takeIf { it in methods && Drippers.allows(dripper, it, style) } ?: fallback.methodId
+        }
         val methodName = if (espresso) ESPRESSO_METHOD else methods[methodId]?.name ?: fallback.methodName
         val ratioRange = if (espresso) 1.5..3.0 else 13.0..20.0
         val ratio = number(json, "ratio")?.takeIf { it in ratioRange } ?: fallback.ratio
@@ -295,8 +365,20 @@ object EzBrewClient {
         dripper: Dripper? = null,
         fixedTemp: Int? = null,
         /** Roaster's temperature and ratio, used as the starting point when there is no AI. */
-        bean: BeanInfo? = null
+        bean: BeanInfo? = null,
+        style: BrewStyle? = null,
+        water: Water? = null,
+        preferredMethodId: String? = null
     ): EzPlan {
+        // Water: very soft water extracts flat, hard water mutes acidity. Only nudges a temperature the AI would pick.
+        val high = water?.ppmHigh
+        val low = water?.ppmLow
+        val waterShift = when {
+            fixedTemp != null -> 0
+            high != null && high < 30 -> 1
+            low != null && low > 250 -> -1
+            else -> 0
+        }
         val roastPlan = planFor(roast)
         val clueTemp = bean?.suggestedTemp()
         val clueRatio = bean?.suggestedRatio()
@@ -321,18 +403,24 @@ object EzBrewClient {
                 fromDevice = true
             )
         }
-        val size = preset?.grindRecommendation ?: roastPlan.manualGrind
+        // The person's pick first; else the roast's usual method, unless the dripper cannot brew it.
+        val chosen = preferredMethodId?.takeIf { it in methods && Drippers.allows(dripper, it, style) }
+        val methodId = chosen
+            ?: roastPlan.techniqueId.takeIf { Drippers.allows(dripper, it, style) }
+            ?: Drippers.defaultMethod(dripper, style)?.takeIf { Drippers.allows(dripper, it, style) }
+            ?: METHOD_IDS.firstOrNull { Drippers.allows(dripper, it, style) }
+            ?: roastPlan.techniqueId
+        val method = methods[methodId]
+        // A chosen method brings its own grind and ratio (a coarse 4:6 at 1:15, a finer Hoffmann at 1:16.7).
+        val size = if (chosen != null && method != null) method.defaultGrind else preset?.grindRecommendation ?: roastPlan.manualGrind
         val clicks = GrindBridge.referenceClicks(size, espresso = false) + taste.clickShift
         // The roaster knows their coffee: their clue beats the app's generic presets here.
         val baseMin = clueTemp ?: preset?.tempMin ?: roastPlan.tempMin
         val baseMax = clueTemp ?: preset?.tempMax ?: roastPlan.tempMax
-        // The roast's usual method, unless the dripper cannot brew it.
-        val methodId = roastPlan.techniqueId.takeIf { Drippers.allows(dripper, it) }
-            ?: Drippers.defaultMethod(dripper)
-            ?: METHOD_IDS.first { Drippers.allows(dripper, it) }
-        val baseRatio = clueRatio ?: preset?.ratioMin ?: methods[methodId]?.defaultRatio ?: 16.0
+        val baseRatio = if (chosen != null && method != null) method.defaultRatio else clueRatio ?: preset?.ratioMin ?: method?.defaultRatio ?: 16.0
         val source = listOfNotNull(
-            bean?.clueText()?.let { "roaster's clue ($it)" },
+            chosen?.let { "${method?.name ?: it} defaults" },
+            bean?.clueText()?.takeIf { chosen == null }?.let { "roaster's clue ($it)" },
             preset?.let { "${it.processName} preset" }
         ).joinToString(" and ").ifBlank { "${roast.label} roast map" }
         return EzPlan(
@@ -340,14 +428,84 @@ object EzBrewClient {
             c40Clicks = clicks.coerceIn(12.0, 40.0),
             methodId = methodId,
             methodName = methods[methodId]?.name ?: roastPlan.techniqueName,
-            tempMin = fixedTemp ?: (baseMin + taste.tempShift).coerceIn(80, 100),
-            tempMax = fixedTemp ?: (baseMax + taste.tempShift).coerceIn(80, 100),
+            tempMin = fixedTemp ?: (baseMin + taste.tempShift + waterShift).coerceIn(80, 100),
+            tempMax = fixedTemp ?: (baseMax + taste.tempShift + waterShift).coerceIn(80, 100),
             ratio = (baseRatio + taste.ratioShift).coerceIn(13.0, 20.0),
             why = "From the app's $source, nudged for the ${taste.label.lowercase(Locale.US)} target.",
             tip = TIPS.getValue(taste),
             fromDevice = true
         )
     }
+
+    /**
+     * What the journal knows about these beans. A balanced brew is the starting
+     * point; other brews say what not to repeat. Up to three, newest first.
+     */
+    private fun journalLines(history: List<BrewLog>, reference: BrewLog?, names: Map<String, String>): String {
+        fun line(log: BrewLog) = BrewFeedbackClient.describeBrew(log, names[log.techniqueId] ?: log.techniqueId)
+        val others = history.filter { it.id != reference?.id }.take(3)
+        if (reference == null && others.isEmpty()) return "Journal: no earlier brews of these beans."
+        return buildString {
+            if (reference != null) {
+                appendLine("Journal: a brew of these beans that the person rated balanced (the reference): ${line(reference)}.")
+                appendLine(
+                    "Start from the reference: keep its method, grind, temperature and ratio unless the dripper, brew style, " +
+                        "water, dose or taste target differ from then, or the person picked another method; move only what " +
+                        "those differences call for, and say in why what you kept and what you moved."
+                )
+            }
+            if (others.isNotEmpty()) {
+                appendLine("Other journal brews of these beans, newest first:")
+                others.forEach { appendLine("- ${line(it)}") }
+                append("Learn from them: do not repeat a recipe that tasted bitter, sour, weak or strong; move away from it.")
+            }
+        }.trim()
+    }
+
+    /**
+     * A journal brew repeated as it was, on whatever grinder is chosen now. Null when
+     * the brew's method is not one Ez Brew runs or the dripper/style cannot brew it.
+     */
+    fun planFromReference(
+        reference: BrewLog,
+        roast: RoastClass,
+        readsLight: Boolean,
+        taste: EzTaste,
+        dripper: Dripper?,
+        style: BrewStyle?
+    ): EzPlan? {
+        val method = methods[reference.techniqueId] ?: return null
+        if (!Drippers.allows(dripper, method.id, style)) return null
+        val clicks = GrindBridge.toC40(reference.grinderName, reference.grinderSetting)
+            ?: GrindBridge.referenceClicks(reference.grindSize, espresso = false)
+        val temp = reference.tempUsed?.coerceIn(80, 100)
+        val plan = planFor(roast)
+        val when_ = java.text.SimpleDateFormat("d MMM yyyy", Locale.getDefault()).format(java.util.Date(reference.createdAt))
+        val taste_ = reference.notes?.lineSequence()?.firstOrNull()?.trim().orEmpty()
+        return EzPlan(
+            roast = roast,
+            readsLight = readsLight,
+            espresso = false,
+            taste = taste,
+            c40Clicks = clicks.coerceIn(12.0, 40.0),
+            methodId = method.id,
+            methodName = method.name,
+            tempMin = temp ?: plan.tempMin,
+            tempMax = temp ?: plan.tempMax,
+            ratio = reference.ratio.coerceIn(13.0, 20.0),
+            why = "Your reference brew of $when_: ★${reference.rating}" +
+                (if (taste_.isNotBlank()) ", \"$taste_\"" else "") +
+                (reference.grinderSetting?.let { " on ${reference.grinderName ?: "your grinder"} $it" } ?: "") +
+                ". Repeated as it was; the grind is converted to the grinder chosen now.",
+            tip = "Repeat it exactly. Change one thing only if the cup asks for it.",
+            fromDevice = false,
+            fromJournal = true
+        )
+    }
+
+    private fun waterLine(water: Water?): String =
+        water?.let { "Brew water: ${it.describe()}. Take it into account for temperature, grind and ratio." }
+            ?: "Brew water: not given."
 
     /**
      * The roaster's brewing clue, as a hint the AI weighs. A temperature the person

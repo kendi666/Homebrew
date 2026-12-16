@@ -24,5 +24,6 @@ data class BrewLogEntity(
     @ColumnInfo(name = "tds") val tds: Double? = null,
     @ColumnInfo(name = "beverage_weight") val beverageWeight: Double? = null,
     @ColumnInfo(name = "next_brew_advice") val nextBrewAdvice: String? = null,
-    @ColumnInfo(name = "dripper") val dripper: String? = null
+    @ColumnInfo(name = "dripper") val dripper: String? = null,
+    @ColumnInfo(name = "water") val water: String? = null
 )

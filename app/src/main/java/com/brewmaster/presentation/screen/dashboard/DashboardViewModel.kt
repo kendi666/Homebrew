@@ -71,7 +71,9 @@ data class DashboardUiState(
     val otherGrinder: String? = null,
     val otherSetting: String? = null,
     /** Dripper from Ez Brew, saved with the brew. Cleared when a recipe is loaded. */
-    val dripperName: String? = null
+    val dripperName: String? = null,
+    /** Water from Ez Brew, saved with the brew. Cleared when a recipe is loaded. */
+    val waterName: String? = null
 )
 
 @HiltViewModel
@@ -160,6 +162,7 @@ class DashboardViewModel @Inject constructor(
                 selectedTechnique = technique,
                 selectedGrinder = grinder,
                 ratio = formatDecimal(ratio),
+                coffeeWeight = plan.dose?.let { formatDecimal(it) } ?: it.coffeeWeight,
                 targetProfile = profile,
                 selectedBean = plan.bean,
                 selectedProcess = process,
@@ -168,6 +171,7 @@ class DashboardViewModel @Inject constructor(
                 otherGrinder = plan.otherGrinder,
                 otherSetting = plan.otherSetting,
                 dripperName = plan.dripperName,
+                waterName = plan.waterName,
                 tempOverride = true,
                 customTempMin = plan.tempMin,
                 customTempMax = plan.tempMax,
@@ -478,6 +482,7 @@ class DashboardViewModel @Inject constructor(
                 otherGrinder = null,
                 otherSetting = null,
                 dripperName = null,
+                waterName = null,
                 targetProfile = recipe.targetProfile ?: it.targetProfile,
                 customSteps = recipe.customSteps ?: it.customSteps,
                 editingRecipeId = recipe.id,
@@ -591,7 +596,8 @@ class DashboardViewModel @Inject constructor(
             grinderName = state.otherGrinder
                 ?: state.selectedGrinder?.name?.takeIf { state.grinderClicks.isNotBlank() },
             grinderSetting = state.otherSetting ?: state.grinderClicks.ifBlank { null },
-            dripperName = state.dripperName
+            dripperName = state.dripperName,
+            waterName = state.waterName
         )
 
         val clicks = parseClicks(state.grinderClicks)

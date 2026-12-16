@@ -150,7 +150,8 @@ class CalculateBrewUseCase @Inject constructor() {
             totalBrewTimeSec = totalBrewTimeSec,
             processNote = processNote,
             targetProfile = targetProfile,
-            beanName = bean?.name
+            beanName = bean?.name,
+            tastingNotes = bean?.notes?.let { com.brewmaster.domain.roast.BeanInfo.tastingNotesFrom(it) }?.ifBlank { null }
         )
     }
 

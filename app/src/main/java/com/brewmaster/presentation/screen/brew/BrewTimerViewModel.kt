@@ -305,10 +305,12 @@ class BrewTimerViewModel @Inject constructor(
      * kettle temperature the person says they used ([kettleTemp]); without it, the
      * middle of the recipe's range.
      */
-    suspend fun saveToJournal(rating: Int, symptom: BrewSymptom?, kettleTemp: Int? = null) {
+    suspend fun saveToJournal(rating: Int, symptom: BrewSymptom?, kettleTemp: Int? = null, notesResult: String? = null) {
         val state = _uiState.value
         val calc = state.calculation ?: return
-        val tasteNote = symptom?.let { "${it.label}. ${it.diagnosis}" }
+        // "<taste>. <diagnosis> Notes tasted: … Missed: …" — the journal and the AI read both.
+        val tasteNote = listOfNotNull(symptom?.let { "${it.label}. ${it.diagnosis}" }, notesResult)
+            .joinToString(" ").ifBlank { null }
         saveBrewLogUseCase(
             BrewLog(
                 beanName = calc.beanName?.ifBlank { null } ?: "Untitled",
@@ -325,6 +327,7 @@ class BrewTimerViewModel @Inject constructor(
                 grinderName = calc.grinderName,
                 grinderSetting = calc.grinderSetting,
                 dripper = calc.dripperName,
+                water = calc.waterName,
                 brewTimeSec = state.elapsedSeconds
             )
         )

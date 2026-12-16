@@ -153,6 +153,31 @@ object GrindBridge {
         return if (decimal) "0.2–0.3 on the dial" else "2–3 steps or clicks"
     }
 
+    /**
+     * A journal setting ("12 dial" on the Sculptor 078, "8.2" on a K-Ultra, "43 clicks"
+     * on a ZP6) back to Comandante clicks, so a brew from the journal can be the
+     * starting recipe on any grinder. Null when the grinder or setting is unknown.
+     */
+    fun toC40(grinderName: String?, setting: String?): Double? {
+        val option = optionFor(grinderName) ?: return null
+        val value = Regex("""\d+(?:[.,]\d+)?""").find(setting.orEmpty())?.value?.replace(',', '.')?.toDoubleOrNull()
+            ?: return null
+        val compact = option.label.lowercase(Locale.US).replace(" ", "")
+        val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
+        val profile = profileFor(option, compact)
+        val microns = when {
+            profile != null -> {
+                // The wheel may count in a finer unit than the profile (ZP6: 43 clicks is dial 4.3).
+                val factor = if (wheel != null) PROFILE_TO_WHEEL[profile.id] ?: 1.0 else 1.0
+                profile.slope * (value / factor) + profile.intercept
+            }
+            wheel != null -> wheel.zeroOffsetMicrons + wheel.dialToClicks(value) * wheel.micronsPerUnit
+            else -> return null
+        }
+        if (microns <= 0.0) return null
+        return (microns / C40_PER_CLICK * 2).roundToInt() / 2.0
+    }
+
     private fun profileFor(option: EzGrinderOption, compact: String): GrindConversionProfile? {
         val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
             ?: when {

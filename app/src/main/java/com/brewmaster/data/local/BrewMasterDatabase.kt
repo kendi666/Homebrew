@@ -22,7 +22,7 @@ import kotlinx.coroutines.launch
         CoffeeBeanEntity::class,
         BrewLogEntity::class
     ],
-    version = 11,
+    version = 12,
     exportSchema = true
 )
 abstract class BrewMasterDatabase : RoomDatabase() {
@@ -169,6 +169,13 @@ abstract class BrewMasterDatabase : RoomDatabase() {
         val MIGRATION_10_11 = object : Migration(10, 11) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE brew_logs ADD COLUMN dripper TEXT")
+            }
+        }
+
+        /** The water a journal entry was brewed with. */
+        val MIGRATION_11_12 = object : Migration(11, 12) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE brew_logs ADD COLUMN water TEXT")
             }
         }
 

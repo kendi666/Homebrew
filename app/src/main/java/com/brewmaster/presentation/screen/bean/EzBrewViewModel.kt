@@ -12,8 +12,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.brewmaster.data.AiKeyStore
 import com.brewmaster.data.GearStore
+import com.brewmaster.domain.gear.BrewStyle
 import com.brewmaster.domain.gear.Dripper
 import com.brewmaster.domain.gear.Drippers
+import com.brewmaster.domain.gear.Water
+import com.brewmaster.domain.gear.Waters
 import com.brewmaster.domain.model.CoffeeBean
 import com.brewmaster.domain.model.CoffeeProcess
 import com.brewmaster.domain.model.RoastClass
@@ -24,7 +27,12 @@ import com.brewmaster.domain.roast.EzGrinderOption
 import com.brewmaster.domain.roast.EzPlan
 import com.brewmaster.domain.roast.EzTaste
 import com.brewmaster.domain.roast.GrindBridge
+import com.brewmaster.domain.roast.MethodChoice
+import com.brewmaster.domain.coach.Calibration
+import com.brewmaster.domain.model.BrewLog
 import com.brewmaster.domain.usecase.GetBeansUseCase
+import com.brewmaster.domain.usecase.GetBrewLogsUseCase
+import com.brewmaster.domain.usecase.GetTechniquesUseCase
 import com.brewmaster.domain.usecase.GetProcessPresetsUseCase
 import com.brewmaster.domain.usecase.SaveBeanUseCase
 import com.brewmaster.presentation.screen.brew.BeanBrewStart
@@ -37,6 +45,7 @@ import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.math.roundToInt
 
 /**
  * Ez Brew wizard: 1 bean photo, 2 bag info, 3 roast + brew + taste target,
@@ -52,8 +61,41 @@ class EzBrewViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     getBeans: GetBeansUseCase,
     getProcesses: GetProcessPresetsUseCase,
+    getBrewLogs: GetBrewLogsUseCase,
+    getTechniques: GetTechniquesUseCase,
     private val saveBean: SaveBeanUseCase
 ) : ViewModel() {
+
+    // ------------------------------------------------------------ journal
+    private var logs by mutableStateOf<List<BrewLog>>(emptyList())
+    private val techniqueNames: Map<String, String> = getTechniques().associate { it.id to it.name }
+
+    /** Earlier journal brews of these beans, newest first. */
+    val beanHistory: List<BrewLog>
+        get() {
+            val name = bean.displayName.trim()
+            if (name.isBlank()) return emptyList()
+            return logs.filter { Calibration.sameBean(it, name) }.sortedByDescending { it.createdAt }
+        }
+
+    /** The latest brew of these beans that tasted balanced: the reference recipe. */
+    val reference: BrewLog?
+        get() {
+            val ids = Calibration.referenceIds(logs)
+            return beanHistory.firstOrNull { it.id in ids }
+        }
+
+    /** The reference as a recipe on the current dripper, style and grinder; null when it cannot be repeated here. */
+    val referencePlan: EzPlan?
+        get() = reference?.let {
+            EzBrewClient.planFromReference(it, roast, readsLight, taste, dripper.takeIf { manual }, style.takeIf { manual })
+        }
+
+    /** True while the recipe shown is the journal's reference brew, repeated as it was. */
+    var usingReference by mutableStateOf(false)
+        private set
+
+    fun techniqueName(id: String): String = techniqueNames[id] ?: id
 
     companion object {
         const val STEPS = 6
@@ -114,6 +156,23 @@ class EzBrewViewModel @Inject constructor(
     var fixedTemp by mutableIntStateOf(92)
         private set
 
+    /** Coffee dose in g, remembered between brews. */
+    var dose by mutableStateOf(15.0)
+        private set
+
+    /** Percolation or immersion. Only the styles the chosen dripper can do are offered. */
+    var style by mutableStateOf(BrewStyle.PERCOLATION)
+        private set
+    val styles: List<BrewStyle>
+        get() = dripper?.styles?.ifEmpty { null } ?: BrewStyle.entries.toList()
+
+    /** Brew water, starting from My gear. Its minerals go to the AI. */
+    var water by mutableStateOf<Water?>(null)
+        private set
+    var waterOptions by mutableStateOf<List<Water>>(Waters.ALL)
+        private set
+    private var waterLoaded = false
+
     // ------------------------------------------------------------ recipe + grinder
     var plan by mutableStateOf<EzPlan?>(null)
         private set
@@ -125,6 +184,22 @@ class EzBrewViewModel @Inject constructor(
         private set
     var saving by mutableStateOf(false)
         private set
+
+    /**
+     * A method the person picked at the recipe step instead of the AI's choice.
+     * Null means the AI chooses. Switching re-asks the AI to refit grind, ratio
+     * and temperature to that method; answers are cached per method.
+     */
+    var chosenMethod by mutableStateOf<String?>(null)
+        private set
+
+    /** The methods on offer for the dripper and brew style. */
+    val methodOptions: List<MethodChoice>
+        get() = EzBrewClient.methodOptions(dripper.takeIf { manual }, style.takeIf { manual })
+
+    /** The recipe the AI chose freely for these choices, to compare a picked method against. */
+    val aiPick: EzPlan?
+        get() = planCache[currentKey().copy(methodId = null)]
 
     /** The recipe's grind on the chosen grinder. */
     val grind: EzGrind?
@@ -144,7 +219,17 @@ class EzBrewViewModel @Inject constructor(
         val taste: EzTaste,
         val bean: BeanInfo,
         val dripperId: String?,
-        val fixedTemp: Int?
+        val fixedTemp: Int?,
+        val style: BrewStyle?,
+        /** The water's name; a measured ppm is part of it. */
+        val water: String?,
+        /** A method the person picked; null when the AI chooses. */
+        val methodId: String?,
+        val dose: Double,
+        /** The journal entries the AI was shown; a new brew of these beans asks again. */
+        val journal: String,
+        /** The model that answered; another model is asked afresh, so models can be compared. */
+        val model: String
     )
 
     private val planCache = mutableMapOf<PlanKey, EzPlan>()
@@ -158,11 +243,19 @@ class EzBrewViewModel @Inject constructor(
     init {
         viewModelScope.launch { getBeans().collect { savedBeans = it } }
         viewModelScope.launch { getProcesses().collect { processes = it } }
+        viewModelScope.launch { getBrewLogs().collect { logs = it } }
         loadGear()
     }
 
     /** My gear may have changed in Settings since the wizard opened. */
     private fun loadGear() {
+        if (!waterLoaded) GearStore.lastDose(context)?.let { dose = it }
+        val mine = GearStore.water(context)
+        waterOptions = Waters.ALL + listOfNotNull(mine?.takeIf { it.id == Waters.CUSTOM_ID })
+        if (!waterLoaded) {
+            water = mine
+            waterLoaded = true
+        }
         val owned = GearStore.drippers(context)
         hasGear = owned.isNotEmpty()
         drippers = owned.ifEmpty { Drippers.ALL }
@@ -173,6 +266,7 @@ class EzBrewViewModel @Inject constructor(
             owned.size == 1 -> owned.first()
             else -> null
         }
+        if (style !in styles) style = styles.first()
     }
 
     /** The app's process preset for the current beans. */
@@ -351,6 +445,65 @@ class EzBrewViewModel @Inject constructor(
     fun chooseDripper(value: Dripper) {
         dripper = if (dripper == value) null else value
         GearStore.setLastDripper(context, dripper?.id)
+        if (style !in styles) style = styles.first()
+        dropMethodIfNotAllowed()
+        dropPlan()
+    }
+
+    /** Dose in half grams, 8–40 g. The brew screen opens with it. */
+    fun changeDose(delta: Double) {
+        val next = ((dose + delta) * 2).roundToInt() / 2.0
+        chooseDose(next)
+    }
+
+    /** Named chooseDose: setDose would clash with the setter of [dose]. */
+    fun chooseDose(value: Double) {
+        val next = value.coerceIn(8.0, 40.0)
+        if (next == dose) return
+        dose = next
+        GearStore.setLastDose(context, next)
+        dropPlan()
+    }
+
+    fun chooseStyle(value: BrewStyle) {
+        if (style == value || value !in styles) return
+        style = value
+        dropMethodIfNotAllowed()
+        dropPlan()
+    }
+
+    /** A picked method that the new dripper or style cannot brew goes back to the AI's choice. */
+    private fun dropMethodIfNotAllowed() {
+        val picked = chosenMethod ?: return
+        if (!Drippers.allows(dripper, picked, style)) chosenMethod = null
+    }
+
+    /**
+     * Recipe step: brew with another method. Null hands the choice back to the AI.
+     * The recipe is asked again for that method (grind, ratio, temperature refit).
+     */
+    fun chooseMethod(id: String?) {
+        val next = id?.takeIf { pick -> methodOptions.any { it.id == pick } }
+        if (next == chosenMethod && !usingReference) return
+        chosenMethod = next
+        usingReference = false
+        requestPlan()
+    }
+
+    /** Recipe step: repeat the journal's balanced brew of these beans as it was. */
+    fun useReference() {
+        val repeat = referencePlan ?: return
+        cancelPlan()
+        planKey = null
+        planFailure = ""
+        chosenMethod = null
+        usingReference = true
+        plan = repeat
+    }
+
+    /** Tap the chosen water again to clear it. */
+    fun chooseWater(value: Water) {
+        water = if (water == value) null else value
         dropPlan()
     }
 
@@ -393,13 +546,20 @@ class EzBrewViewModel @Inject constructor(
     private fun currentKey() = PlanKey(
         roast, readsLight, manual, taste, bean,
         dripperId = dripper?.id.takeIf { manual },
-        fixedTemp = fixedTemp.takeIf { tempFixed }
+        fixedTemp = fixedTemp.takeIf { tempFixed },
+        style = style.takeIf { manual },
+        water = water?.name,
+        methodId = chosenMethod?.takeIf { manual && Drippers.allows(dripper, it, style) },
+        dose = dose,
+        journal = beanHistory.take(4).joinToString(",") { it.id.toString() },
+        model = AiKeyStore.model(context)
     )
 
     private fun requestPlan() {
         val key = currentKey()
         if (planKey == key && (plan != null || loadingPlan)) return
         cancelPlan()
+        usingReference = false
         planKey = key
         plan = null
         planFailure = ""
@@ -409,16 +569,21 @@ class EzBrewViewModel @Inject constructor(
         }
         val presetNow = preset
         val dripperNow = Drippers.byId(key.dripperId)
+        val waterNow = water
         val apiKey = AiKeyStore.read(context)
         if (apiKey.isBlank()) {
             planFailure = "API key is empty."
-            plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp, key.bean)
+            plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp, key.bean, key.style, waterNow, key.methodId)
             return
         }
         loadingPlan = true
         planJob = viewModelScope.launch {
             val outcome = withContext(Dispatchers.IO) {
-                EzBrewClient.plan(apiKey, key.roast, key.readsLight, !key.manual, key.taste, key.bean, presetNow, dripperNow, key.fixedTemp)
+                EzBrewClient.plan(
+                    apiKey, key.roast, key.readsLight, !key.manual, key.taste, key.bean, presetNow, dripperNow,
+                    key.fixedTemp, key.style, waterNow, key.methodId, key.dose,
+                    history = beanHistory, reference = reference, techniqueNames = techniqueNames
+                )
             }
             loadingPlan = false
             val answer = outcome.plan
@@ -428,7 +593,7 @@ class EzBrewViewModel @Inject constructor(
                 plan = answer
             } else {
                 planFailure = outcome.error ?: "OpenAI gave no recipe."
-                plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp, key.bean)
+                plan = EzBrewClient.fallbackPlan(key.roast, key.readsLight, !key.manual, key.taste, presetNow, dripperNow, key.fixedTemp, key.bean, key.style, waterNow, key.methodId)
             }
         }
     }
@@ -438,7 +603,7 @@ class EzBrewViewModel @Inject constructor(
     }
 
     fun nextFromRecipe() {
-        if (plan != null) step = 6
+        if (plan != null && !loadingPlan) step = 6
     }
 
     // ------------------------------------------------------------ step 6: hand-off
@@ -471,7 +636,9 @@ class EzBrewViewModel @Inject constructor(
                     ratio = current.ratio,
                     targetProfile = current.taste.profile,
                     bean = savedBean,
-                    dripperName = dripper?.name
+                    dripperName = dripper?.name,
+                    waterName = water?.name,
+                    dose = dose
                 )
             )
         }
@@ -502,12 +669,14 @@ class EzBrewViewModel @Inject constructor(
         photoRoast = null
         roastChosen = false
         roastFailure = ""
+        chosenMethod = null
         dropPlan()
         planCache.clear()
     }
 
     private fun dropPlan() {
         cancelPlan()
+        usingReference = false
         plan = null
         planKey = null
         planFailure = ""
