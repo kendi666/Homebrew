@@ -26,7 +26,7 @@ object OpenAiChat {
     var model: String = DEFAULT_MODEL
 
     /** Models the Settings screen offers. Others can be typed; "Test" shows whether the key can use one. */
-    val SUGGESTED_MODELS = listOf("gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1", "gpt-5-mini", "gpt-5")
+    val SUGGESTED_MODELS = listOf("gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1")
 
     /**
      * Reasoning models (o-series, gpt-5 except the chat variants) refuse temperature,

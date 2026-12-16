@@ -347,11 +347,16 @@ private fun CalibrationSection(
         style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurface
     )
+    val newMethod = changes.any { it.startsWith("method ") }
     if (changes.size > 1) {
         Text(
-            text = "${changes.size} things changed at once, so it is hard to tell which one helped.",
+            text = if (newMethod) {
+                "A new method brings its own grind, ratio and temperature: this is a new baseline. Compare the next brews with this one, not with the earlier method."
+            } else {
+                "${changes.size} things changed at once, so it is hard to tell which one helped."
+            },
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.error
+            color = if (newMethod) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error
         )
     }
     Calibration.result(previous, log)?.let {

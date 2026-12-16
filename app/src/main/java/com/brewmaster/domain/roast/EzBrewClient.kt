@@ -8,6 +8,7 @@ import com.brewmaster.domain.gear.Dripper
 import com.brewmaster.domain.gear.Drippers
 import com.brewmaster.domain.gear.Water
 import com.brewmaster.domain.model.CoffeeProcess
+import com.brewmaster.domain.model.GrindSize
 import com.brewmaster.domain.model.RoastClass
 import com.brewmaster.domain.model.planFor
 import com.brewmaster.domain.usecase.GetTechniquesUseCase
@@ -223,93 +224,138 @@ object EzBrewClient {
         val preferred = preferredMethodId
             ?.takeIf { !espresso && it in methods && Drippers.allows(dripper, it, style) }
             ?.let { methods.getValue(it) }
-        val roastLine = buildString {
-            append("Roast class: ${roast.name.lowercase(Locale.US)} (settled; do not change it).")
-            if (readsLight) append(" The beans look light in the photo.")
-        }
-        val presetLine = preset?.let {
-            "The app's preset for ${it.processName}: ${it.tempMin}–${it.tempMax} °C, ${it.grindRecommendation.label} grind, " +
-                "1:${one(it.ratioMin)} or longer, note: ${it.extractionNote}."
-        } ?: "No process preset."
-        val tempLine = if (fixedTemp != null) {
-            "Water temperature is fixed at $fixedTemp °C (set by the person, often the roaster's advice). " +
-                "Build the grind, ratio and pours around it; tempMin and tempMax are both $fixedTemp."
-        } else if (espresso) {
-            "tempMin and tempMax are whole °C between 85 and 98."
-        } else {
-            "tempMin and tempMax are whole °C between 80 and 100, at most 2 °C apart."
-        }
-        val brewLines = if (espresso) {
-            """
-            Brew: espresso, dose ${one(dose)} g.
-            methodId is "". ratio is drink weight per gram of coffee, between 1.5 and 3.
-            $tempLine
-            c40Clicks is usually 7–14 for espresso.
-            """.trimIndent()
-        } else {
-            val list = METHOD_IDS.filter { Drippers.allows(dripper, it, style) }.mapNotNull { id ->
-                methods[id]?.let { "$id (${it.name}, usually 1:${one(it.defaultRatio)}, ${it.focus})" }
-            }.joinToString("; ")
-            val methodLines = if (preferred != null) {
-                """
-                The person chose the method: ${preferred.id} (${preferred.name}, usually 1:${one(preferred.defaultRatio)}, ${preferred.focus}).
-                methodId must be exactly "${preferred.id}". Do not pick another.
-                Fit everything else to this method: its pour pattern, agitation and usual ratio decide how fine the grind is,
-                how much water, and the temperature. Some methods run short (1:14–1:15) and others long (1:16–1:18 or more);
-                start from this method's usual ratio and move it only for the beans and the taste target.
-                In why, say what you changed for this method compared with the recipe you would have chosen freely.
-                """.trimIndent()
-            } else {
-                """
-                methodId is one of: $list.
-                Choose the method from the beans, the roast, the taste target, the brew style, the water and the dripper's shape and flow.
-                A brand, designer or collaborator name is never a reason to pick a method named after that person.
-                """.trimIndent()
-            }
-            val dripperLine = dripper?.let {
-                "Dripper: ${it.describe()}. Pick a method that suits it, and set the grind for its flow " +
-                    "(a slower dripper wants a coarser grind than a fast cone for the same brew time)."
-            } ?: "Dripper: not given; assume a fast conical dripper like a Hario V60."
-            val styleLine = style?.let { "Brew style: ${it.label} (${it.brief}); the methods below are only that style." }
-                ?: "Brew style: either percolation or immersion."
-            val doseLine = buildString {
-                append("Dose: ${one(dose)} g of coffee.")
-                dripper?.doseWarning(dose)?.let { append(" Note: $it Allow for it in the grind and the pours.") }
-                    ?: append(" A bigger dose makes a deeper bed that drains slower (grind a touch coarser); a small dose the opposite.")
-            }
-            """
-            Brew: manual.
-            $doseLine
-            $dripperLine
-            $styleLine
-            $methodLines
-            ratio is grams of water per gram of coffee, between 13 and 20 (darker roasts can run longer, toward 1:18–1:20).
-            $tempLine
-            c40Clicks is usually 18–34 for pour-over.
-            """.trimIndent()
-        }
-        val prompt = """
-            You are a specialty-coffee brewing advisor. Give ONE starting recipe for these beans.
-            $roastLine
-            Beans: ${bean.describe()}
-            ${bean.tastingNotes.takeIf { it.isNotBlank() }?.let { "Aim: a cup where the roaster's notes ($it) come through; protect the notes that extraction can lose first (bright fruit and florals go with over-extraction, sweetness and body with under-extraction)." }.orEmpty()}
-            ${waterLine(water)}
-            ${journalLines(history, reference, techniqueNames)}
-            $presetLine
-            $brewLines
-            ${clueLine(bean, fixedTemp)}
-            Taste target: ${taste.label} — ${taste.brief}. Shape every number toward it.
-            Fermented, anaerobic, infused or co-fermented coffees extract fast and turn harsh: lean cooler and coarser.
-            Light, dense, washed coffees want hotter water. Use the roaster's tasting notes to judge what to protect.
-            Grind: answer c40Clicks, clicks from zero on a Comandante C40 MK4 (the reference grinder).
-            The app converts it to the person's grinder, so do not answer for any other grinder.
-            why: one or two sentences linking the beans and the taste target to this recipe, including why this method, and, when the roaster gave a clue, whether you followed it.
-            tip: one practical pouring tip for the taste target.
-            Reply with a JSON object only:
-            {"c40Clicks":0,"methodId":"","ratio":0,"tempMin":0,"tempMax":0,"why":"","tip":""}
-        """.trimIndent()
+        val roastPlan = planFor(roast)
 
-        val raw = OpenAiChat.request(apiKey, prompt, maxTokens = 400)
+        // ---- facts: what is known, one line each, nothing decided here
+        val facts = buildList {
+            add("Beans: ${bean.describe()}")
+            add(
+                "Roast class: ${roast.name.lowercase(Locale.US)} (settled; do not change it)" +
+                    (if (readsLight) "; the beans look light in the photo." else ".")
+            )
+            add(
+                preset?.let {
+                    "Process preset (app): ${it.processName} → ${it.tempMin}–${it.tempMax} °C, ${it.grindRecommendation.label} grind, " +
+                        "ratio 1:${one(it.ratioMin)} or longer. Note: ${it.extractionNote}."
+                } ?: "Process preset (app): none matched."
+            )
+            add("App baseline for this roast class: ${roastPlan.tempMin}–${roastPlan.tempMax} °C, ${roastPlan.manualGrind.label} grind for pour-over.")
+            add(clueLine(bean, fixedTemp))
+            add(journalLines(history, reference, techniqueNames))
+            add(waterLine(water))
+            if (espresso) {
+                add("Brew: espresso, dose ${one(dose)} g.")
+            } else {
+                add(
+                    "Brew: manual pour-over, dose ${one(dose)} g." +
+                        (dripper?.doseWarning(dose)?.let { " $it" } ?: "")
+                )
+                add(dripper?.let { "Dripper: ${it.describe()}." } ?: "Dripper: not given; assume a fast conical dripper like a Hario V60.")
+                add(style?.let { "Brew style: ${it.label} (${it.brief})." } ?: "Brew style: either percolation or immersion.")
+            }
+            add("Taste target: ${taste.label} — ${taste.brief}.")
+        }
+
+        // ---- hard rules: ranges, anchors, and what the person fixed
+        val bands = GrindSize.entries.joinToString(", ") { size ->
+            "${size.label} ≈ ${trim(GrindBridge.referenceClicks(size, espresso))}"
+        }
+        val tempRule = when {
+            fixedTemp != null -> "Temperature is FIXED by the person at $fixedTemp °C: tempMin and tempMax are both $fixedTemp."
+            espresso -> "tempMin and tempMax: whole °C, 85–98."
+            else -> "tempMin and tempMax: whole °C, 80–100, at most 2 °C apart."
+        }
+        val methodRule = when {
+            espresso -> "methodId is \"\" (espresso has no pour-over method)."
+            preferred != null ->
+                "methodId must be exactly \"${preferred.id}\" (${preferred.name}; the person chose it; do not pick another). " +
+                    "It is designed for a ${preferred.defaultGrind.label} grind (≈ ${trim(GrindBridge.referenceClicks(preferred.defaultGrind, false))} clicks), " +
+                    "ratio about 1:${one(preferred.defaultRatio)}, finishing in about ${clock(preferred.totalBrewTimeSec)}."
+            else -> {
+                val list = METHOD_IDS.filter { Drippers.allows(dripper, it, style) }.mapNotNull { id ->
+                    methods[id]?.let {
+                        "$id = ${it.name}: 1:${one(it.defaultRatio)}, ${it.defaultGrind.label} grind ≈ ${trim(GrindBridge.referenceClicks(it.defaultGrind, false))} clicks, " +
+                            "about ${clock(it.totalBrewTimeSec)}, ${it.focus}"
+                    }
+                }
+                "methodId is one of:\n" + list.joinToString("\n") { "  - $it" }
+            }
+        }
+        val rules = buildList {
+            add(methodRule)
+            add(
+                "c40Clicks: the grind as clicks from zero on a Comandante C40 MK4 (the app converts it to the person's grinder; " +
+                    "never answer for another grinder). Grind bands on the C40: $bands. " +
+                    (if (espresso) "Espresso usually 7–14." else "Pour-over usually 18–34.")
+            )
+            add(
+                if (espresso) "ratio: drink weight per gram of coffee, 1.5–3."
+                else "ratio: grams of water per gram of coffee, 13–20; darker or more soluble coffees run longer, toward 1:17–1:20."
+            )
+            add(tempRule)
+            if (!espresso) {
+                add(
+                    "Consistency: the grind must bring this method to about its finishing time on this dripper at this dose. " +
+                        "A finer grind, a slower dripper or a bigger dose each make the brew longer; keep the three in balance."
+                )
+            }
+        }
+
+        // ---- how to decide, in order; the first that applies wins when they disagree
+        val priority = buildList {
+            add("1. Anything the person fixed (temperature, method) is final.")
+            add(
+                "2. A journal reference brew is the starting point: keep its numbers, and move only what the current dripper, " +
+                    "style, water, dose, taste target or a picked method changes. Other journal brews say what to move away from."
+            )
+            add("3. The roaster's clue (temperature, ratio) beats the app's preset when they disagree, unless the journal says it did not work.")
+            add("4. The process preset and the roast class set the envelope: temperature range, grind band, ratio floor. Stay inside it.")
+            add(
+                "5. The method sets the starting grind, ratio and time (its usual values above); " +
+                    "then the dripper's flow and the dose adjust the grind: faster dripper or bigger dose → a little coarser; slower or smaller → a little finer."
+            )
+            add(
+                "6. The taste target nudges inside the envelope, never past it: at most ±1–2 °C, ±1–3 clicks, ±0.5–1 ratio point. " +
+                    "Sweeter → a touch finer, warmer, shorter ratio; Clean → a touch coarser, gentle pours, longer ratio; " +
+                    "Brighter → coarser, cooler, longer; Balanced → the envelope's middle."
+            )
+            add(
+                "7. Coffee character: fermented, anaerobic, infused or co-fermented lots extract fast and turn harsh → the cooler, coarser end of the envelope. " +
+                    "Light, dense, washed lots → the hotter end. Very soft water → a touch hotter or finer; hard water → a touch cooler."
+            )
+            if (bean.tastingNotes.isNotBlank()) {
+                add(
+                    "8. Aim the cup at the roaster's notes (${bean.tastingNotes}): bright fruit and florals are lost first to over-extraction, " +
+                        "sweetness and body to under-extraction; protect whichever this coffee's notes lean on."
+                )
+            }
+        }
+
+        val prompt = buildString {
+            appendLine("You are a specialty-coffee brewing advisor. Give ONE starting recipe for the brew below.")
+            appendLine("Work from the facts, obey the hard rules, and decide in the priority order. Do not invent facts that are not given.")
+            appendLine()
+            appendLine("FACTS")
+            facts.forEach { appendLine("- $it") }
+            appendLine()
+            appendLine("HARD RULES")
+            rules.forEach { appendLine("- $it") }
+            appendLine()
+            appendLine("HOW TO DECIDE (in this order; an earlier item wins when two disagree)")
+            priority.forEach { appendLine(it) }
+            appendLine()
+            appendLine("OUTPUT")
+            appendLine(
+                "why: two or three short sentences naming the facts that set each number (process, roast, dripper, water, dose, taste target, " +
+                    "journal or roaster's clue), why this method" + (if (preferred != null) " and what you changed for the person's pick" else "") +
+                    (if (bean.clueText() != null) ", and whether you followed the roaster's clue" else "") + "."
+            )
+            appendLine("tip: one practical pouring tip for this method and taste target, one sentence.")
+            appendLine("Reply with a JSON object only:")
+            append("""{"c40Clicks":0,"methodId":"","ratio":0,"tempMin":0,"tempMax":0,"why":"","tip":""}""")
+        }
+
+        val raw = OpenAiChat.request(apiKey, prompt, maxTokens = 500)
         val json = raw.json ?: return EzPlanOutcome(null, raw.error ?: "The OpenAI call failed.")
 
         val clicks = number(json, "c40Clicks")
@@ -546,6 +592,8 @@ object EzBrewClient {
     }
 
     private fun one(value: Double): String = String.format(Locale.US, "%.1f", value)
+
+    private fun clock(sec: Int): String = String.format(Locale.US, "%d:%02d", sec / 60, sec % 60)
 
     private fun trim(value: Double): String =
         if (abs(value - value.roundToInt()) < 1e-6) value.roundToInt().toString()

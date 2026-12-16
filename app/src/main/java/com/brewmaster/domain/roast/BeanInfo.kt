@@ -156,7 +156,9 @@ data class BeanInfo(
             val anaerobic = "anaerob" in key || "carbonic" in key
             val wantedId = when {
                 anaerobic && "natural" in key -> 5
-                listOf("infus", "co-ferment", "coferment", "mosto", "thermal shock").any { it in key } -> 8
+                // Yeast, wine, koji or lacto in the name means a co-fermented or infused lot, whatever its base process.
+                listOf("infus", "co-ferment", "coferment", "co ferment", "mosto", "thermal shock", "yeast", "wine", "koji", "lacto")
+                    .any { it in key } -> 8
                 anaerobic -> 4
                 "wet hull" in key || "giling basah" in key || "semi-wash" in key -> 6
                 "honey" in key -> 2

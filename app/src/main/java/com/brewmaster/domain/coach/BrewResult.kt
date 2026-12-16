@@ -54,8 +54,10 @@ object BrewResult {
         val tds = log.tds
         val taste = readTaste(log.notes).any
         return when {
-            ext != null && tds != null ->
-                "Based on: TDS ${pct(tds, 2)} · EXT ${pct(ext)} (measured, leads)" + if (taste) " + taste" else ""
+            ext != null && tds != null -> {
+                val role = if (measuredNeed(log) != null) "measured, leads" else "measured, inside target; taste decides"
+                "Based on: TDS ${pct(tds, 2)} · EXT ${pct(ext)} ($role)" + if (taste) " + taste" else ""
+            }
             else -> "Based on: taste (no TDS reading)"
         }
     }

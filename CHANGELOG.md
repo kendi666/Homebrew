@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
-- **AI model in Settings** — pick the OpenAI model (gpt-4o-mini by default, or gpt-4o, gpt-4.1, gpt-5 family, or any name typed) and Test it with your key. The request adapts to the model: reasoning models get max_completion_tokens and low reasoning effort instead of temperature, seed and max_tokens, and a rejected parameter is retried without it.
+- **AI model in Settings** — pick the OpenAI model (gpt-4o-mini by default, or gpt-4o, gpt-4.1-mini, gpt-4.1, or any name typed) and Test it with your key. The request adapts to the model: reasoning models get max_completion_tokens and low reasoning effort instead of temperature, seed and max_tokens, and a rejected parameter is retried without it.
 - **Ez Brew starts from the journal** — step 2 shows what the journal knows about these beans: the balanced (reference) brew, or the last brew and its taste. The AI is told the reference and up to three earlier brews, and starts from the reference unless the dripper, style, water, dose, taste target or a picked method differ; the recipe step can also repeat the reference as it was ("My reference brew"), with its grind converted to the grinder chosen now.
 - **Roaster's notes as the target** — after a brew (and in the journal's result dialog) the roaster's tasting notes are chips to tick off; the journal keeps "Notes tasted: … Missed: …", the AI aims the next change at the missed notes (lost brights = over-extraction, lost sweetness = under-extraction, faint notes = strength), and the Ez Brew recipe is asked to bring those notes through.
 - **Dose in Ez Brew** — − / + in half grams with 12/15/18/20 g presets, remembered between brews; the AI is told it, a dose outside the dripper's design range is flagged (SD1R 9–15 g, B75 12–15 g, Vector 10–18 g), ratios are shown for that dose, and the brew screen opens with it.
@@ -64,6 +64,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   card lists the published readings instead of a match score.
 
 ### Changed
+- **Ez Brew recipe prompt** — rebuilt as facts, hard rules and a decision order (fixed values → journal reference → roaster's clue → process preset and roast class → method → taste target → coffee character → roaster's notes), with anchors the model was missing: Comandante clicks per grind band, the app's baseline temperature per roast class, and each method's usual ratio, grind and finishing time, plus a consistency rule tying grind to that time on the dripper at the dose. The taste target is capped at ±1–2 °C, ±1–3 clicks, ±0.5–1 ratio point. "Why" must name the facts behind each number.
 - **Name** — the app is called Homebrew (launcher, notification, dashboard, share text). The package id stays `com.brewmaster`.
 - **Share** — a shared recipe is plain text. The `brewmaster://` link is gone.
 - **Target profiles** — More Acidity now grinds one step coarser and brews 1°C cooler with a bit more water. It used to grind finer and hotter, which pulls more and mutes acidity. More Body grinds one step finer with a stronger ratio at the same temperature, instead of coarser and cooler.
@@ -88,6 +89,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Co-ferment processes** — "Honey Wine Yeast + Strawberry" matched the Honey preset (90–91 °C); yeast, wine, koji and lacto now mean the Infused preset (87–90 °C, brew cooler, pour gently).
+- **Picked method keeps its grind** — switching the Ez Brew recipe to another method tells the AI that method's usual grind (Kasuya 4:6 is coarse, about 31 Comandante clicks), so the refit is not a token 0.3 dial; the free choice lists each method's usual grind too.
+- **Advice basis** — when TDS and extraction are inside the target box the card says "inside target; taste decides" instead of "leads".
+- **Dial-in** — a method change is shown as a new baseline instead of a warning about too many changes.
 - **Coach speaks the grinder's units** — "grind finer (1–2 clicks)" now reads in the grinder used: 0.5–1 on the dial for the Sculptor 078, 0.2–0.3 for a K-Ultra, 2–3 clicks for a C40.
 - **Longer ratios** — Ez Brew accepts ratios up to 1:20 (dark roasts), where 1:18 was the limit and the AI's longer ratios were thrown away.
 - **Roaster's clue is a hint, not a rule** — the bag's temperature no longer switches Ez Brew to a fixed temperature. The roaster's temperature and ratio (new field, read from the label too: "1:16" or "15 g : 240 ml") go to the AI as a clue it follows when it fits and overrides with a reason in "why"; a temperature you set yourself still wins. The free-text "roaster's recipe" is gone. The on-device recipe starts from the roaster's clue. The roast date is picked from a calendar.
