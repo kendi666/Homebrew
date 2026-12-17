@@ -96,7 +96,7 @@ fun BrewSuggestionRow(
                             )
                         }
                         Text(
-                            text = "${suggestion.tempMin}–${suggestion.tempMax}°C · ${suggestion.reason}",
+                            text = "${tempRange(suggestion.tempMin, suggestion.tempMax)} · ${suggestion.reason}",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (highlighted) {
                                 LimeGreen.copy(alpha = 0.85f)

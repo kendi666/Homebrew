@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -65,6 +67,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.text.font.FontWeight
@@ -130,23 +135,35 @@ fun BrewTimerScreen(
         }
     }
 
+    // The answer to the notification question while the brew waits for it.
+    var permissionAnswer by remember { mutableStateOf<CompletableDeferred<Boolean>?>(null) }
+    // Asked once per brew; after a rotation the countdown carries on instead of asking again.
+    var permissionAsked by rememberSaveable { mutableStateOf(false) }
     val notificationPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
-        val start = viewModel.takePendingStart()
-        val calc = viewModel.uiState.value.calculation
-        if (granted && calc != null) {
-            viewModel.markUsingService()
-            startTimerService(context, calc, start)
-        } else {
-            viewModel.beginLocalClock(start)
-        }
+        permissionAnswer?.complete(granted)
+    }
+    val notificationsAllowed = {
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU || ContextCompat.checkSelfPermission(
+            context, Manifest.permission.POST_NOTIFICATIONS
+        ) == PackageManager.PERMISSION_GRANTED
     }
 
     LaunchedEffect(Unit) {
         val session = BrewSession.currentCalculation
+        val newBrew = viewModel.uiState.value.calculation == null && session != null
+        if (newBrew && !permissionAsked && !notificationsAllowed()) {
+            // Ask before the countdown, so the system dialog never covers a brew in progress.
+            permissionAsked = true
+            val answer = CompletableDeferred<Boolean>()
+            permissionAnswer = answer
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            answer.await()
+            permissionAnswer = null
+        }
         // The brew clock starts after this, so the 3 seconds are not part of the recipe.
-        if (viewModel.uiState.value.calculation == null && session != null) {
+        if (newBrew) {
             for (n in 3 downTo 1) {
                 readyCount = n
                 toneGenerator?.startTone(ToneGenerator.TONE_PROP_BEEP, BrewTimerService.TONE_MS)
@@ -157,16 +174,12 @@ fun BrewTimerScreen(
         // Null on rotation (the clock is already going) and when there is no brew.
         val start = viewModel.takeBrew(session) ?: return@LaunchedEffect
         val calc = viewModel.uiState.value.calculation ?: return@LaunchedEffect
-        val needsPermission = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
-        val granted = !needsPermission || ContextCompat.checkSelfPermission(
-            context, Manifest.permission.POST_NOTIFICATIONS
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
+        if (notificationsAllowed()) {
             viewModel.markUsingService()
             startTimerService(context, calc, start)
         } else {
-            viewModel.holdPendingStart(start)
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            // No notification allowed: the screen keeps the clock instead of the service.
+            viewModel.beginLocalClock(start)
         }
     }
 
@@ -289,8 +302,18 @@ fun BrewTimerScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    // Edge-to-edge is on: keep the top bar below the clock and battery,
+                    // and the controls above the gesture bar.
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
                     .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp, bottom = 24.dp),
+                    .padding(top = 16.dp, bottom = 24.dp)
+                    // While DONE or "How was the cup?" covers the screen, hide the timer from
+                    // TalkBack so it reads the overlay, not "Next step" underneath.
+                    .then(
+                        if (uiState.showStopAlert || uiState.showCoach) Modifier.clearAndSetSemantics { }
+                        else Modifier
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 TopBar(

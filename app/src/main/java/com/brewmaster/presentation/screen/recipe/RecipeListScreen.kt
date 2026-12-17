@@ -1,5 +1,6 @@
 package com.brewmaster.presentation.screen.recipe
 
+import com.brewmaster.presentation.component.tempRange
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -400,7 +401,7 @@ private fun RecipeFacts(
         grinderName?.let { Fact(it) }
         recipe.grinderSetting?.let { Fact("dial $it") }
         if (recipe.tempMin != null && recipe.tempMax != null) {
-            Fact("${recipe.tempMin}–${recipe.tempMax}°C")
+            Fact("${tempRange(recipe.tempMin, recipe.tempMax)}")
         }
         if (recipe.isIce) {
             Text(
@@ -482,7 +483,7 @@ private fun shareRecipe(context: Context, recipe: PersonalRecipe, techniqueLabel
     val message = buildString {
         appendLine("☕ ${recipe.beanName} — Homebrew recipe")
         appendLine("Technique: $techniqueLabel")
-        appendLine("Dose ${formatAmount(recipe.coffeeWeight)}g · 1:${formatAmount(recipe.ratio)} · ${grindLabel(recipe.grindSize)}${grinderName?.let { " · $it" }.orEmpty()}${recipe.grinderSetting?.let { " · dial $it" }.orEmpty()}${if (recipe.tempMin != null && recipe.tempMax != null) " · ${recipe.tempMin}–${recipe.tempMax}°C" else ""}${if (recipe.isIce) " · Iced" else ""}")
+        appendLine("Dose ${formatAmount(recipe.coffeeWeight)}g · 1:${formatAmount(recipe.ratio)} · ${grindLabel(recipe.grindSize)}${grinderName?.let { " · $it" }.orEmpty()}${recipe.grinderSetting?.let { " · dial $it" }.orEmpty()}${if (recipe.tempMin != null && recipe.tempMax != null) " · ${tempRange(recipe.tempMin, recipe.tempMax)}" else ""}${if (recipe.isIce) " · Iced" else ""}")
         if (!recipe.notes.isNullOrBlank()) appendLine("Notes: ${recipe.notes}")
     }
     val sendIntent = Intent(Intent.ACTION_SEND).apply {

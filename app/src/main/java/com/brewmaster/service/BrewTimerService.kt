@@ -317,7 +317,7 @@ class BrewTimerService : Service() {
         const val TONE_VOLUME = 80
         const val TONE_MS = 250
 
-        const val TIME_LIMIT_MESSAGE = "Time limit! silakan angkat dripper segera"
+        const val TIME_LIMIT_MESSAGE = "Time limit! Lift the dripper now"
 
         val STEP_PATTERN = longArrayOf(0, 150, 50, 150)
         val TARGET_PATTERN = longArrayOf(0, 300, 100, 300)

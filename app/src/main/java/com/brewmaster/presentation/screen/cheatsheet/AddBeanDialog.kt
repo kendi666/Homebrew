@@ -1,5 +1,6 @@
 package com.brewmaster.presentation.screen.cheatsheet
 
+import com.brewmaster.presentation.component.BrewChip
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -85,14 +86,10 @@ fun AddBeanDialog(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("Light", "Medium", "Dark").forEach { level ->
-                        FilterChip(
+                        BrewChip(
                             selected = roastLevel == level,
                             onClick = { roastLevel = level },
-                            label = { Text(level) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = LimeGreen.copy(alpha = 0.2f),
-                                selectedLabelColor = LimeGreen
-                            )
+                            label = { Text(level) }
                         )
                     }
                 }

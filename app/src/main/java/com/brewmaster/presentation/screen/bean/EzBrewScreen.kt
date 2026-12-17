@@ -1,5 +1,7 @@
 package com.brewmaster.presentation.screen.bean
 
+import com.brewmaster.presentation.component.BrewChip
+import com.brewmaster.presentation.component.tempRange
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -29,7 +31,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -40,6 +41,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.runtime.key
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -103,11 +105,13 @@ fun EzBrewScreen(
             )
         }
     ) { padding ->
+        // One scroll position per step: a new step opens at its top, not where the last one was left.
+        val scroll = key(vm.step) { rememberScrollState() }
         Column(
             Modifier
                 .fillMaxSize()
                 .padding(padding)
-                .verticalScroll(rememberScrollState())
+                .verticalScroll(scroll)
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
@@ -158,7 +162,7 @@ private fun BeanStep(vm: EzBrewViewModel, onScan: () -> Unit) {
         Text("Or a saved bean", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
         FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             vm.savedBeans.forEach { saved ->
-                FilterChip(
+                BrewChip(
                     selected = vm.bean.savedId == saved.id,
                     onClick = { vm.chooseSavedBean(saved) },
                     label = { Text(saved.name) }
@@ -178,7 +182,7 @@ private fun BeanStep(vm: EzBrewViewModel, onScan: () -> Unit) {
         val preset = vm.preset
         if (!vm.bean.isEmpty) {
             Hint(
-                preset?.let { "Process preset: ${it.processName} · ${it.tempMin}–${it.tempMax} °C · ${it.extractionNote}" }
+                preset?.let { "Process preset: ${it.processName} · ${tempRange(it.tempMin, it.tempMax, " °C")} · ${it.extractionNote}" }
                     ?: "No process preset matches; the recipe still uses the process text."
             )
             JournalSummary(vm)
@@ -300,15 +304,15 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
     if (!vm.readingRoast) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             RoastClass.entries.forEach { option ->
-                FilterChip(selected = vm.roast == option, onClick = { vm.chooseRoast(option) }, label = { Text(option.label) })
+                BrewChip(selected = vm.roast == option, onClick = { vm.chooseRoast(option) }, label = { Text(option.label) })
             }
         }
     }
 
     Label("Brew")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = vm.manual, onClick = { vm.chooseManual(true) }, label = { Text("Manual") })
-        FilterChip(selected = !vm.manual, onClick = { vm.chooseManual(false) }, label = { Text("Espresso") })
+        BrewChip(selected = vm.manual, onClick = { vm.chooseManual(true) }, label = { Text("Manual") })
+        BrewChip(selected = !vm.manual, onClick = { vm.chooseManual(false) }, label = { Text("Espresso") })
     }
 
     Label("Dose")
@@ -327,7 +331,7 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
     }
     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(12.0, 15.0, 18.0, 20.0).forEach { preset ->
-            FilterChip(selected = vm.dose == preset, onClick = { vm.chooseDose(preset) }, label = { Text("${grams(preset)} g") })
+            BrewChip(selected = vm.dose == preset, onClick = { vm.chooseDose(preset) }, label = { Text("${grams(preset)} g") })
         }
     }
     vm.dripper?.takeIf { vm.manual }?.let { dripper ->
@@ -344,7 +348,7 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
             if (ofType.isNotEmpty()) {
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     ofType.forEach { option ->
-                        FilterChip(selected = vm.dripper == option, onClick = { vm.chooseDripper(option) }, label = { Text(option.name) })
+                        BrewChip(selected = vm.dripper == option, onClick = { vm.chooseDripper(option) }, label = { Text(option.name) })
                     }
                 }
             }
@@ -358,7 +362,7 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
         Label("Brew style")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             vm.styles.forEach { option ->
-                FilterChip(selected = vm.style == option, onClick = { vm.chooseStyle(option) }, label = { Text(option.label) })
+                BrewChip(selected = vm.style == option, onClick = { vm.chooseStyle(option) }, label = { Text(option.label) })
             }
         }
         Hint(
@@ -373,7 +377,7 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
     Label("Water")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         vm.waterOptions.forEach { option ->
-            FilterChip(
+            BrewChip(
                 selected = vm.water == option,
                 onClick = { vm.chooseWater(option) },
                 label = { Text("${option.name} · ${option.ppmText}") }
@@ -387,8 +391,8 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
 
     Label("Water temperature")
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        FilterChip(selected = !vm.tempFixed, onClick = { vm.chooseTempFixed(false) }, label = { Text("AI decides") })
-        FilterChip(selected = vm.tempFixed, onClick = { vm.chooseTempFixed(true) }, label = { Text("I set it") })
+        BrewChip(selected = !vm.tempFixed, onClick = { vm.chooseTempFixed(false) }, label = { Text("AI decides") })
+        BrewChip(selected = vm.tempFixed, onClick = { vm.chooseTempFixed(true) }, label = { Text("I set it") })
     }
     if (vm.tempFixed) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -413,7 +417,7 @@ private fun BrewChoiceStep(vm: EzBrewViewModel) {
     Label("Taste target")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         EzTaste.entries.forEach { option ->
-            FilterChip(selected = vm.taste == option, onClick = { vm.chooseTaste(option) }, label = { Text(option.label) })
+            BrewChip(selected = vm.taste == option, onClick = { vm.chooseTaste(option) }, label = { Text(option.label) })
         }
     }
     Hint(vm.taste.description)
@@ -438,7 +442,7 @@ private fun GrindStep(vm: EzBrewViewModel) {
     }
     Hint("Pick your grinder. The grind is worked out once for these beans and converted, so every grinder gets the same grind.")
     EZ_GRINDERS.forEach { option ->
-        FilterChip(
+        BrewChip(
             selected = vm.grinder == option,
             onClick = { vm.chooseGrinder(option) },
             label = { Text(option.label) },
@@ -480,7 +484,7 @@ private fun RecipeStep(vm: EzBrewViewModel) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface), shape = RoundedCornerShape(12.dp)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(plan.methodName, fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
-            Text("${plan.tempMin}–${plan.tempMax} °C")
+            Text("${tempRange(plan.tempMin, plan.tempMax, " °C")}")
             Text(ratioText(plan.ratio, plan.espresso, vm.dose))
             Text("Grind: ${grind.display} on ${vm.grinder?.label}")
             if (!plan.espresso) vm.dripper?.let { Text("Dripper: ${it.name} · ${vm.style.label.lowercase(Locale.US)}") }
@@ -546,20 +550,20 @@ private fun MethodPicker(vm: EzBrewViewModel) {
     Label("Prefer another method?")
     Hint("Each method has its own pour pattern and usual ratio (some run short, 1:14–1:15; others long, 1:16–1:18). Pick one and the AI refits the grind, ratio and temperature to it.")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(
+        BrewChip(
             selected = vm.chosenMethod == null && !vm.usingReference,
             onClick = { vm.chooseMethod(null) },
             label = { Text("AI's pick") }
         )
         if (vm.referencePlan != null) {
-            FilterChip(
+            BrewChip(
                 selected = vm.usingReference,
                 onClick = { vm.useReference() },
                 label = { Text("✅ My reference brew") }
             )
         }
         options.forEach { option ->
-            FilterChip(
+            BrewChip(
                 selected = vm.chosenMethod == option.id,
                 onClick = { vm.chooseMethod(option.id) },
                 label = { Text("${option.name} · 1:${clicks(option.defaultRatio)}") }
@@ -584,7 +588,7 @@ private fun MethodComparison(vm: EzBrewViewModel, plan: EzPlan) {
     if (aiGrind != newGrind) lines += "grind $aiGrind → $newGrind"
     if (ai.ratio != plan.ratio) lines += "ratio 1:${clicks(ai.ratio)} → 1:${clicks(plan.ratio)}"
     if (ai.tempMin != plan.tempMin || ai.tempMax != plan.tempMax) {
-        lines += "${ai.tempMin}–${ai.tempMax} → ${plan.tempMin}–${plan.tempMax} °C"
+        lines += "${ai.tempMin}–${ai.tempMax} → ${tempRange(plan.tempMin, plan.tempMax, " °C")}"
     }
     Label("Compared with the AI's pick (${ai.methodName})")
     Hint(if (lines.isEmpty()) "Same grind, ratio and temperature." else lines.joinToString(" · "))
@@ -608,7 +612,7 @@ private fun ReadyStep(
     if (plan.espresso) {
         Title("Your espresso starting point")
         if (beanName.isNotBlank()) Text(beanName, fontWeight = FontWeight.SemiBold)
-        Text("${vm.grinder?.label.orEmpty()} · ${grind.display} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, true, vm.dose)}")
+        Text("${vm.grinder?.label.orEmpty()} · ${grind.display} · ${tempRange(plan.tempMin, plan.tempMax, " °C")} · ${ratioText(plan.ratio, true, vm.dose)}")
         Hint("The brew screen runs manual methods only, so espresso ends here. Dial in from this grind by taste.")
         Button(onClick = onNavigateBack, modifier = Modifier.fillMaxWidth()) { Text("Done", fontWeight = FontWeight.Bold) }
         return
@@ -616,7 +620,7 @@ private fun ReadyStep(
     Title("Ready to Brew?")
     Hint("Opens the brew screen with these choices. You can still change them.")
     if (beanName.isNotBlank()) Text(beanName, fontWeight = FontWeight.SemiBold)
-    Text("${plan.methodName} · ${plan.tempMin}–${plan.tempMax} °C · ${ratioText(plan.ratio, false, vm.dose)} · ${grind.display}")
+    Text("${plan.methodName} · ${tempRange(plan.tempMin, plan.tempMax, " °C")} · ${ratioText(plan.ratio, false, vm.dose)} · ${grind.display}")
     if (!vm.bean.isEmpty && vm.bean.savedId == null) Hint("The beans are saved to your bean list, so the journal can follow them.")
     if (grind.wheelLabel == null) {
         Hint("${vm.grinder?.label.orEmpty()} is set by hand: ${grind.display}. The journal records it.")

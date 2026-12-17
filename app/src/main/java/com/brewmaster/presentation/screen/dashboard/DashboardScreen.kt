@@ -1,5 +1,6 @@
 package com.brewmaster.presentation.screen.dashboard
 
+import com.brewmaster.presentation.component.tempRange
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -7,6 +8,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -103,7 +109,9 @@ fun DashboardScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(bottom = 140.dp)
+            // Room for the SAVE / START BREWING bar plus the gesture bar under it.
+            .navigationBarsPadding()
+            .padding(bottom = 150.dp)
     ) {
         // --- Header ---
         Row(
@@ -476,7 +484,7 @@ private fun StickyBrewBar(
     val summary = buildString {
         append("${formatWeight(calculation.coffeeWeight)}g")
         append(" · 1:$ratioText")
-        append(" · ${calculation.tempMin}–${calculation.tempMax}°C")
+        append(" · ${tempRange(calculation.tempMin, calculation.tempMax)}")
         dial?.let { append(if (it.any(Char::isLetter)) " · $it" else " · dial $it") }
         if (isIce) append(" · ICE")
     }
@@ -550,68 +558,52 @@ private fun CalculationSummaryCard(
             ) {
                 SummaryItem(
                     label = "Total Water",
-                    value = "${formatWeight(calculation.totalVolume)}g",
+                    value = "${formatGrams(calculation.totalVolume)} g",
                     modifier = Modifier.weight(1f)
                 )
                 if (isIce) {
                     SummaryItem(
                         label = "Hot Water",
-                        value = "${formatWeight(calculation.hotWaterVolume)}g",
+                        value = "${formatGrams(calculation.hotWaterVolume)} g",
                         modifier = Modifier.weight(1f)
                     )
                     SummaryItem(
                         label = "Ice",
-                        value = "${formatWeight(calculation.iceWeight)}g",
+                        value = "${formatGrams(calculation.iceWeight)} g",
                         accent = IceBlue,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
             Spacer(Modifier.height(12.dp))
+            // Temperature has its own row so − and + can be full 48 dp targets.
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Temperature",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TempButton(symbol = "−", description = "Lower temperature") { onTempShift(-1) }
+                Text(
+                    text = tempRange(calculation.tempMin, calculation.tempMax),
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = LimeGreen,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    modifier = Modifier.widthIn(min = 72.dp)
+                )
+                TempButton(symbol = "+", description = "Raise temperature") { onTempShift(1) }
+            }
+            Spacer(Modifier.height(12.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Text(
-                        text = "Temperature",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(
-                            text = "−",
-                            color = LimeGreen,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier
-                                .clickable { onTempShift(-1) }
-                                .padding(horizontal = 6.dp)
-                        )
-                        Text(
-                            text = "${calculation.tempMin}–${calculation.tempMax}°C",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = LimeGreen,
-                            textAlign = TextAlign.Center,
-                            maxLines = 1
-                        )
-                        Text(
-                            text = "+",
-                            color = LimeGreen,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleLarge,
-                            modifier = Modifier
-                                .clickable { onTempShift(1) }
-                                .padding(horizontal = 6.dp)
-                        )
-                    }
-                }
                 SummaryItem(
                     label = "Grind",
                     value = calculation.grindSize.label,
@@ -668,6 +660,28 @@ private fun SummaryItem(
         )
     }
 }
+
+@Composable
+private fun TempButton(symbol: String, description: String, onClick: () -> Unit) {
+    Box(
+        contentAlignment = Alignment.Center,
+        modifier = Modifier
+            .size(48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClickLabel = description, onClick = onClick)
+            .semantics { contentDescription = description }
+    ) {
+        Text(
+            text = symbol,
+            color = LimeGreen,
+            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.titleLarge
+        )
+    }
+}
+
+/** Water and yield read in whole grams; a scale's 0.1 g only adds noise to a 250 g total. */
+private fun formatGrams(weight: Double): String = "%.0f".format(weight)
 
 private fun formatWeight(weight: Double): String =
     if (weight == weight.toLong().toDouble()) {

@@ -60,7 +60,7 @@ fun CoffeeBeanPickerCard(
                     }
                 } else {
                     Text(
-                        text = "Pilih Jenis Kopi",
+                        text = "Choose beans",
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant

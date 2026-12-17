@@ -1,5 +1,6 @@
 package com.brewmaster.presentation.screen.settings
 
+import com.brewmaster.presentation.component.BrewChip
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,7 +18,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -147,7 +147,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OpenAiChat.SUGGESTED_MODELS.forEach { name ->
-                    FilterChip(
+                    BrewChip(
                         selected = modelText.trim() == name,
                         onClick = {
                             modelText = name
@@ -213,7 +213,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 ) {
                     Drippers.ALL.filter { it.type == type }.forEach { dripper ->
                         val owned = dripper.id in ownedDrippers
-                        FilterChip(
+                        BrewChip(
                             selected = owned,
                             onClick = {
                                 ownedDrippers = if (owned) ownedDrippers - dripper.id else ownedDrippers + dripper.id
@@ -240,7 +240,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 Waters.ALL.forEach { water ->
-                    FilterChip(
+                    BrewChip(
                         selected = waterId == water.id,
                         onClick = {
                             waterId = if (waterId == water.id) null else water.id
@@ -249,7 +249,7 @@ fun SettingsScreen(onNavigateBack: () -> Unit) {
                         label = { Text("${water.name} · ${water.ppmText}") }
                     )
                 }
-                FilterChip(
+                BrewChip(
                     selected = waterId == Waters.CUSTOM_ID,
                     onClick = {
                         waterId = if (waterId == Waters.CUSTOM_ID) null else Waters.CUSTOM_ID

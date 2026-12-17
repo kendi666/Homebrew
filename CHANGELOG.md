@@ -91,6 +91,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   wide Pause / Next step buttons with Prev step · Reset as text actions.
 
 ### Fixed
+- **Brew Timer below the status bar** — the top bar (Back, method, time, sound) no longer sits under the phone's clock and battery, and the controls stay above the gesture bar.
+- **DONE and "How was the cup?" block the timer behind them** — a tap on the dark area no longer presses "Next step" underneath, and TalkBack reads the overlay only.
+- **Notification permission is asked before the countdown**, not while the first pour is running. Without it the screen keeps the clock as before.
+- **Time limit overlay in English** — "TIME LIMIT / LIFT THE DRIPPER NOW", laid out like DONE; the notification says "Time limit! Lift the dripper now".
+- **Ez Brew opens each step at the top** — the scroll position no longer carries over, so the dose chips (3/6) and the method name (5/6) are not cut off.
+- **One chip style** — Ez Brew, Settings and Add Bean chips are lime when chosen, like the grind chips, instead of Material purple.
+- **Dashboard numbers** — water and ice read in whole grams (250 g, not 250.1 g); a single temperature reads 92°C, not 92–92°C (also in Ez Brew, recipes and suggestions). Temperature has its own row with 48 dp − and + buttons.
+- **Nothing hidden behind buttons** — the dashboard scrolls clear of SAVE / START BREWING and the gesture bar; the Cheat Sheet's water ppm and the journal's last card clear the + button.
+- **Cheat Sheet** — the grind column breaks at the hyphen (Medium- / Coarse) instead of mid-word, and the Temp column says °C. The bean picker reads "Choose beans" instead of "Pilih Jenis Kopi".
 - **Co-ferment processes** — "Honey Wine Yeast + Strawberry" matched the Honey preset (90–91 °C); yeast, wine, koji and lacto now mean the Infused preset (87–90 °C, brew cooler, pour gently).
 - **Picked method keeps its grind** — switching the Ez Brew recipe to another method tells the AI that method's usual grind (Kasuya 4:6 is coarse, about 31 Comandante clicks), so the refit is not a token 0.3 dial; the free choice lists each method's usual grind too.
 - **Advice basis** — when TDS and extraction are inside the target box the card says "inside target; taste decides" instead of "leads".

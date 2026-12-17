@@ -1,5 +1,6 @@
 package com.brewmaster.presentation.screen.cheatsheet
 
+import com.brewmaster.presentation.component.tempRange
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -68,7 +69,8 @@ fun CheatSheetScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+            // The bottom 96 dp keeps the last rows (water ppm) clear of the Add Bean button.
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
@@ -94,8 +96,8 @@ fun CheatSheetScreen(
                     ) {
                         Text("Process", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, modifier = Modifier.weight(1.5f))
                         Text("Rest", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
-                        Text("Temp", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
-                        Text("Grind", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
+                        Text("Temp °C", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
+                        Text("Grind", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, textAlign = TextAlign.Center, modifier = Modifier.weight(1.2f))
                         Text("Ratio", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = LimeGreen, textAlign = TextAlign.Center, modifier = Modifier.weight(0.8f))
                     }
                 }
@@ -296,7 +298,7 @@ private fun ProcessRow(process: CoffeeProcess) {
                 modifier = Modifier.weight(0.8f)
             )
             Text(
-                text = "${process.tempMin}-${process.tempMax}",
+                text = tempRange(process.tempMin, process.tempMax, ""),
                 style = MaterialTheme.typography.bodySmall,
                 color = LimeGreen,
                 fontWeight = FontWeight.Bold,
@@ -304,11 +306,12 @@ private fun ProcessRow(process: CoffeeProcess) {
                 modifier = Modifier.weight(0.8f)
             )
             Text(
-                text = process.grindRecommendation.label,
+                // Break after the hyphen ("Medium-" / "Coarse"), never inside a word.
+                text = process.grindRecommendation.label.replace("-", "-\n"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier.weight(1.2f)
             )
             Text(
                 text = "1:${process.ratioMin.toInt()}",
