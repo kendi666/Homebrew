@@ -99,7 +99,7 @@ class GrindConvertViewModel @Inject constructor(
     fun nudgeDial(deltaSteps: Int) {
         val state = _uiState.value
         val source = state.source ?: return
-        val current = state.dialText.replace(',', '.').toDoubleOrNull()
+        val current = source.parseDial(state.dialText)
             ?: ((source.dialMin + source.dialMax) / 2)
         val next = GrindConversionProfile.roundToStep(
             (current + deltaSteps * source.dialStep).coerceIn(source.dialMin, source.dialMax),
@@ -127,7 +127,8 @@ class GrindConvertViewModel @Inject constructor(
             }
             _uiState.update { it.copy(micronDials = convertGrind.fromMicron(micron)) }
         } else {
-            val dial = state.dialText.replace(',', '.').toDoubleOrNull()
+            val dial = state.source?.parseDial(state.dialText)
+                ?: state.dialText.replace(',', '.').toDoubleOrNull()
             if (dial == null) {
                 _uiState.update { it.copy(result = null) }
                 return

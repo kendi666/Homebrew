@@ -13,3 +13,6 @@ keystore.properties
 *.keystore
 /app/build
 /ui_design_pages
+
+# Agent UI review screenshots
+ui_review/

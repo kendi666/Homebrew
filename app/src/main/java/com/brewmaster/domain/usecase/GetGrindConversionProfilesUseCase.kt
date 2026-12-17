@@ -13,6 +13,10 @@ import javax.inject.Inject
  *   C40      = 30 * clicks          →  28 clicks = 840
  *   ZP6      = pour-over center 4.3 → 900, French press center 5.5 → 1000
  *   Guerrero = (M − 150) / 11       →  M = 11 * D_G + 150
+ *   Mahlkönig X64 SD = beean + brewtuner readings → M = 17.38 * clicks + 150, read as number.click
+ *     with 5 clicks per number (4.0 ≈ 500 µm, 5.3 ≈ 650, 6.2 ≈ 713 = K-Ultra 7.5, 6.4 ≈ 759, 10.2 ≈ 1059;
+ *     fit within 9 µm). Their µm scale sits on the C40 bridge (759 µm ≈ C40 25), so M = µm − 9.
+ *   Mahlkönig X54 = two brew anchors →  M = 30 * D + 150 (20 ≈ C40 25 for V60, 30 ≈ C40 35 for French press).
  *   Sculptor 078 = Timemore's chart →  M = 50 * D + 370 (dial 0 ≈ 370 µm, 18 ≈ 1270 µm).
  *     Read as M: C40 at 30 per click then puts dial 0 near 12 clicks and dial 18 near 42,
  *     the ends of the Comandante's own filter range.
@@ -86,6 +90,33 @@ class GetGrindConversionProfilesUseCase @Inject constructor() {
                 dialStep = 1.0,
                 note = "M = 11×dial + 150; espresso start ~18",
                 calibrated = true
+            ),
+            GrindConversionProfile(
+                id = "mahlkonig_x64_sd",
+                name = "X64 SD",
+                brand = "Mahlkönig",
+                slope = 17.38,
+                intercept = 150.0,
+                dialMin = 0.0,
+                dialMax = 64.0,
+                dialStep = 1.0,
+                unitLabel = "dial",
+                note = "Read as number.click (6.2 = number 6, click 2). Pour-over ~6.0–8.3, medium 5.0–6.0",
+                calibrated = false,
+                clicksPerNumber = 5
+            ),
+            GrindConversionProfile(
+                id = "mahlkonig_x54",
+                name = "X54",
+                brand = "Mahlkönig",
+                slope = 30.0,
+                intercept = 150.0,
+                dialMin = 1.0,
+                dialMax = 35.0,
+                dialStep = 1.0,
+                unitLabel = "dial",
+                note = "Two anchors: 20 ≈ C40 25 (V60), 30 ≈ C40 35 (French press); pour-over ~17–25",
+                calibrated = false
             ),
             GrindConversionProfile(
                 id = "timemore_sculptor_078",

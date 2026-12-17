@@ -121,6 +121,10 @@ object GrindBridge {
                 "for pour-over, in steps of ${trim(wheel.dialStep)}$clicks"
         }
         val profile = profileFor(option, compact) ?: return null
+        profile.clicksPerNumber?.let { n ->
+            return "${option.label}: read as number.click (${profile.formatDial(profile.dialMin)}–${profile.formatDial(profile.dialMax)}, " +
+                "$n clicks per number; 6.2 = number 6, click 2)"
+        }
         val marks = if (profile.dialStep == 0.5) "half marks" else "steps of ${trim(profile.dialStep)}"
         return "${option.label}: ${profile.unitLabel} ${profile.formatDial(profile.dialMin)}–${profile.formatDial(profile.dialMax)}, in $marks"
     }
@@ -136,6 +140,7 @@ object GrindBridge {
             val compact = option.label.lowercase(Locale.US).replace(" ", "")
             val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
             val profile = profileFor(option, compact)
+            if (wheel == null && profile?.clicksPerNumber != null) return "2–3 clicks"
             val step = wheel?.dialStep ?: profile?.dialStep
             val unit = when {
                 wheel != null -> if (wheel.dialStep < 1.0) "dial" else wheel.unitLabel
@@ -160,11 +165,12 @@ object GrindBridge {
      */
     fun toC40(grinderName: String?, setting: String?): Double? {
         val option = optionFor(grinderName) ?: return null
-        val value = Regex("""\d+(?:[.,]\d+)?""").find(setting.orEmpty())?.value?.replace(',', '.')?.toDoubleOrNull()
-            ?: return null
         val compact = option.label.lowercase(Locale.US).replace(" ", "")
         val wheel = option.dashboardId?.let { id -> GetGrindersUseCase().invoke().find { it.id == id } }
         val profile = profileFor(option, compact)
+        val number = Regex("""\d+(?:[.,]\d+)?""").find(setting.orEmpty())?.value ?: return null
+        // A number.click dial (X64 SD "6.2") is read by its profile; everything else is a plain number.
+        val value = profile?.parseDial(number) ?: number.replace(',', '.').toDoubleOrNull() ?: return null
         val microns = when {
             profile != null -> {
                 // The wheel may count in a finer unit than the profile (ZP6: 43 clicks is dial 4.3).
@@ -182,6 +188,8 @@ object GrindBridge {
         val profileId = option.dashboardId?.let { PROFILE_FOR[it] }
             ?: when {
                 compact.contains("sculptor") && compact.contains("078") -> "timemore_sculptor_078"
+                compact.contains("x54") -> "mahlkonig_x54"
+                compact.contains("x64") -> "mahlkonig_x64_sd"
                 compact.contains("guerrero") -> "guerrero_gr64"
                 else -> null
             }

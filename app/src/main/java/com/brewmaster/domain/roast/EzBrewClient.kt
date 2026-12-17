@@ -34,6 +34,9 @@ val EZ_GRINDERS = listOf(
     EzGrinderOption("Baratza Encore", "baratza_encore"),
     EzGrinderOption("Kingrinder K6", "kingrinder_k6"),
     EzGrinderOption("Guerrero GR 64 Pro"),
+    // Converted with the X54 profile in Grind Convert (two brew anchors against the Comandante).
+    EzGrinderOption("Mahlkönig X54"),
+    EzGrinderOption("Mahlkönig X64 SD"),
     EzGrinderOption("MHW-3 Bomber Blade R3", "mhw3bomber_blade_r3")
 )
 
